@@ -15,11 +15,23 @@ token + a Claude key, injected as Docker secrets).
 |-------|-------|-------|
 | **1** | Hardened container + egress firewall + auth foundation | **✅ done** (full gate passes incl. `claude -p` via subscription token) |
 | **2** | `claude-box` launcher, clone-on-launch, interactive attach | **✅ done** (launch test passes) |
-| 3 | Plugin parity (build-time seed) | todo |
+| 3 | Plugin parity (build-time seed) | ⚠️ seed built; headless `-p` activation nondeterministic (upstream bug) — see Known limitations |
 | 4 | Agent operating model + planning mode | todo |
 | 5 | Autonomous orchestrator loop + per-issue state machine | todo |
 | 6 | Hardening, resource tuning, per-repo toolchains | todo |
 | 7 | Docs & institutional learnings | todo |
+
+## Known limitations
+
+- **Headless plugin activation is nondeterministic (upstream Claude Code bug).** The three
+  declared plugins (`superpowers`, `swift-lsp`, `compound-engineering`) are correctly baked into
+  the image at `/opt/claude-seed` (with `superpowers` re-bundled so the seed loader can find
+  it). But Claude Code's `claude -p` activates seeded plugins inconsistently — a fresh
+  container loads all three or none, varying run to run, and `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1`
+  makes it consistently none. This is independent of the seed (upstream issues
+  #23737/#28310/#45323). The seed infrastructure is correct and will work once upstream fixes
+  headless activation. Most relevant to the Phase 5 autonomous loop; for interactive use,
+  attach and check `system/init` / re-run if plugins are missing.
 
 ## Use it (interactive)
 

@@ -22,6 +22,22 @@ log() { printf '[entrypoint] %s\n' "$*"; }
 # ===========================================================================
 if [[ "${CLAUDE_BOX_STAGE:-}" == "agent" ]]; then
   umask 077
+
+  # Plugin parity: the plugin content is pre-seeded read-only at /opt/claude-seed and
+  # loaded via CLAUDE_CODE_PLUGIN_SEED_DIR. We just ensure ~/.claude/settings.json carries
+  # the enabledPlugins manifest (merge over any existing settings).
+  mkdir -p "${HOME}/.claude"
+  if [[ -f /opt/claude-box/settings.json ]]; then
+    if [[ -s "${HOME}/.claude/settings.json" ]] && command -v jq >/dev/null 2>&1 \
+       && jq -s '.[0] * .[1]' "${HOME}/.claude/settings.json" /opt/claude-box/settings.json \
+            >"${HOME}/.claude/settings.json.tmp" 2>/dev/null; then
+      mv "${HOME}/.claude/settings.json.tmp" "${HOME}/.claude/settings.json"
+    else
+      cp /opt/claude-box/settings.json "${HOME}/.claude/settings.json"
+    fi
+    log "plugin manifest applied to ~/.claude/settings.json"
+  fi
+
   ENV_FILE="${HOME}/.claude-box.env"
   : >"${ENV_FILE}"
   # Credential precedence: a subscription OAuth token (claude setup-token) is preferred.

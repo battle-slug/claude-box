@@ -58,7 +58,16 @@ ENV NPM_CONFIG_PREFIX=/usr/local/share/npm-global
 ENV PATH=/usr/local/share/npm-global/bin:$PATH
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
-# --- runtime env: plugin-seed parity + quiet the network behind the allowlist -----
+# --- plugin parity: build-time seed into /opt/claude-seed (Phase 3) -----------------
+# Seeds the compound-engineering plugin; consumed read-only at runtime via
+# CLAUDE_CODE_PLUGIN_SEED_DIR. agent/settings.json carries the enabledPlugins manifest.
+COPY agent/settings.json /opt/claude-box/settings.json
+COPY docker/seed-plugins.sh /usr/local/bin/seed-plugins.sh
+RUN chmod 0755 /usr/local/bin/seed-plugins.sh && /usr/local/bin/seed-plugins.sh
+
+# --- runtime env: plugin seed + quiet the network behind the allowlist ------------
+# Plugins are pre-seeded read-only at /opt/claude-seed and loaded via SEED_DIR; the seed
+# bundles superpowers (normally an external-source plugin) so it loads headlessly too.
 ENV CLAUDE_CONFIG_DIR=/home/${USERNAME}/.claude \
     CLAUDE_CODE_PLUGIN_SEED_DIR=/opt/claude-seed \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \

@@ -301,6 +301,7 @@ Interactive mode (`attach`/`plan`) and autonomous mode (`run`) share the same co
 - **OQ4** [Technical] Integration-branch reconciliation mechanics when human uses **squash** merges (SHA divergence) — prefer merge-commit strategy, or detect-by-PR-metadata.
 - **OQ5** [Technical] Per-repo toolchain provisioning for in-container tests vs `gh pr checks` fallback (Component 9) across heterogeneous repos.
 - **OQ6** [Validation] Fine-grained PAT can create `work/*` branches + open PRs under the repo's branch-protection rules (M4) — verify end-to-end before going autonomous.
+- **OQ7** [BLOCKED upstream — affects R10, Phase 5] **Phase-3 finding:** plugins are correctly pre-seeded at build into `/opt/claude-seed` (with `superpowers` re-bundled so the SEED_DIR loader finds it), but Claude Code's headless `claude -p` *activation* of seeded plugins is **nondeterministic** — a fresh container loads all three or none, varying run-to-run; `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1` makes it consistently none. Upstream bug (issues #23737/#28310/#45323), independent of the seed. The autonomous loop (Phase 5) needs reliable headless activation — revisit then (options: per-invocation plugin reset, upstream fix, or a hook). Interactive sessions may still get plugins when the startup race is won.
 
 ## Sources & References
 
