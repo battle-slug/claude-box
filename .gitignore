@@ -1,0 +1,11 @@
+# Secrets — NEVER commit token files
+secrets/*
+!secrets/.gitkeep
+!secrets/README.md
+
+# Local per-repo config that may carry paths/tokens
+config/claude-box.toml
+
+# OS / editor cruft
+.DS_Store
+*.swp
