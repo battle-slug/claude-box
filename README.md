@@ -13,7 +13,7 @@ token + a Claude key, injected as Docker secrets).
 
 | Phase | Scope | State |
 |-------|-------|-------|
-| **1** | Hardened container + egress firewall + auth foundation | **done** (smoke test passes; `claude -p` pending your key) |
+| **1** | Hardened container + egress firewall + auth foundation | **✅ done** (full gate passes incl. `claude -p` via subscription token) |
 | 2 | `claude-box` launcher, clone-on-launch, interactive attach | todo |
 | 3 | Plugin parity (build-time seed) | todo |
 | 4 | Agent operating model + planning mode | todo |

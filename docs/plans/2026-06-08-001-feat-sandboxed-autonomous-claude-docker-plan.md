@@ -119,7 +119,7 @@ exec gosu agent:agent tmux new-session -d -s box \; set -g remain-on-exit on \; 
 Subcommands (one container per repo, named `claude-box-<repo>`):
 
 - `claude-box up <repo>` — create Docker secrets from local token files; `docker run` with the full hardening flag set (below); container clones `<repo>` fresh into `/workspace` (clone-on-launch, R2); mounts the isolated `~/.claude` named volume + optional git-cache volume.
-- `claude-box attach <repo>` — `docker exec -it claude-box-<repo> tmux attach` (interactive; **no listening service**, R4/#4).
+- `claude-box attach <repo>` — `docker exec -it claude-box-<repo> tmux attach` (interactive; **no listening service**, R4/#4). The tmux session already runs as `agent`, so attach is correct. **Any direct `docker exec` that runs Claude/git must pass `-u agent`** — the image's final `USER` is root (needed for the entrypoint firewall), so a plain `docker exec` lands as root with `HOME=/root` and won't see the agent's credentials. (Verified in Phase 1: this is why the first `claude -p` check failed before adding `-u agent`.)
 - `claude-box plan <repo> "<goal>"` — start the agent in **planning mode** (Component 7) inside a tmux window.
 - `claude-box run <repo>` — start the **autonomous orchestrator** (Component 8) in a tmux window; detachable, resumable.
 - `claude-box status <repo>` / `claude-box down <repo>` — show run summary / stop + remove container (volumes persist).
