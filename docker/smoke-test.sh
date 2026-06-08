@@ -26,10 +26,14 @@ SECRET_ARGS=()
 [[ -r secrets/anthropic_key ]] && SECRET_ARGS+=(-v "${ROOT}/secrets/anthropic_key:/run/secrets/anthropic_key:ro")
 [[ -r secrets/gh_token ]]      && SECRET_ARGS+=(-v "${ROOT}/secrets/gh_token:/run/secrets/gh_token:ro")
 
+# Canonical cap set: root stage needs NET_ADMIN/NET_RAW (firewall), SETUID/SETGID (gosu
+# drop), DAC_OVERRIDE (read mounted secrets). The agent ends with zero caps + no-new-privs.
 docker run -d --name "${CONTAINER}" \
-  --cap-drop=ALL --cap-add=NET_ADMIN --cap-add=NET_RAW \
+  --cap-drop=ALL \
+  --cap-add=NET_ADMIN --cap-add=NET_RAW \
+  --cap-add=SETUID --cap-add=SETGID --cap-add=DAC_OVERRIDE \
   --security-opt=no-new-privileges \
-  "${SECRET_ARGS[@]}" \
+  ${SECRET_ARGS[@]+"${SECRET_ARGS[@]}"} \
   "${IMAGE}" >/dev/null
 
 # Wait for the entrypoint to apply + verify the firewall.

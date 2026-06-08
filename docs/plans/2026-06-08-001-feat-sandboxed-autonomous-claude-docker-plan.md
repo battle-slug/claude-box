@@ -124,7 +124,9 @@ Subcommands (one container per repo, named `claude-box-<repo>`):
 - `claude-box run <repo>` — start the **autonomous orchestrator** (Component 8) in a tmux window; detachable, resumable.
 - `claude-box status <repo>` / `claude-box down <repo>` — show run summary / stop + remove container (volumes persist).
 
-**Hardening flag set (R8):** `--cap-drop=ALL --cap-add=NET_ADMIN --cap-add=NET_RAW --security-opt=no-new-privileges --read-only --tmpfs /tmp:rw,noexec,nosuid,size=512m --tmpfs /run:rw,noexec,nosuid --pids-limit=512 --memory=6g --memory-swap=6g --cpus=3 --ulimit nofile=4096:4096` · default seccomp · **no `-v /var/run/docker.sock`** · bridge network.
+**Hardening flag set (R8):** `--cap-drop=ALL --cap-add=NET_ADMIN --cap-add=NET_RAW --cap-add=SETUID --cap-add=SETGID --cap-add=DAC_OVERRIDE --security-opt=no-new-privileges --read-only --tmpfs /tmp:rw,noexec,nosuid,size=512m --tmpfs /run:rw,noexec,nosuid --pids-limit=512 --memory=6g --memory-swap=6g --cpus=3 --ulimit nofile=4096:4096` · default seccomp · **no `-v /var/run/docker.sock`** · bridge network.
+
+> **Verified in Phase 1 (cap-set correction):** the root entrypoint genuinely needs `SETUID`+`SETGID` (for the `gosu` drop) and `DAC_OVERRIDE` (to read root-mounted secrets); `--cap-drop=ALL` + only `NET_ADMIN`/`NET_RAW` is insufficient — `gosu` and the cred file-writes fail. The **agent** process still ends with zero usable caps (post-`setuid`, no ambient caps) and `no-new-privileges` blocks regaining them, so the hardening goal holds. The entrypoint writes cred files *as the agent* (via a gosu re-exec) so no `CHOWN`/write-`DAC_OVERRIDE` into agent-owned dirs is needed.
 
 ### Component 5 — `seed-plugins.sh` (build-time plugin parity) — resolves origin R10 deferred Q "headless plugin install"
 
@@ -258,7 +260,7 @@ Interactive mode (`attach`/`plan`) and autonomous mode (`run`) share the same co
 - [ ] `claude-box attach` interactive via tmux; no listening network service (#4, R4).
 
 ### Non-functional / Quality gates
-- [ ] No `--network=host`; no docker socket mount; `--cap-drop=ALL` + only NET_ADMIN/NET_RAW; `no-new-privileges`; read-only rootfs (R8).
+- [ ] No `--network=host`; no docker socket mount; `--cap-drop=ALL` + only the minimal add-backs (NET_ADMIN, NET_RAW, SETUID, SETGID, DAC_OVERRIDE — root stage only); `no-new-privileges`; read-only rootfs; agent process holds zero usable caps (R8).
 - [ ] Subagent fan-out works within pids/mem/cpu caps; soft Task cap below cgroup ceiling (R1, M7).
 - [ ] `--max-runs` / `--max-cost` / `--max-duration` enforced orchestrator-side (R13).
 - [ ] `docs/solutions/` entries written for verified gotchas (Phase 7).

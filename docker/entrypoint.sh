@@ -1,25 +1,78 @@
 #!/usr/bin/env bash
 #
-# entrypoint.sh — PID 1, runs as ROOT (container granted only NET_ADMIN + NET_RAW on top
-# of --cap-drop=ALL). Order of operations:
-#   1. apply the egress firewall (needs NET_ADMIN/NET_RAW)
-#   2. wire credentials from /run/secrets/* into the unprivileged agent (never echoed)
-#   3. drop to the agent via gosu and keep the container alive (tmux server to attach to)
+# entrypoint.sh — two-stage. PID 1 starts as ROOT, applies the firewall and reads the
+# mounted secrets, then re-execs itself via gosu as the unprivileged 'agent'. The agent
+# stage writes its OWN home files (so root never needs to write into agent-owned dirs)
+# and starts the keep-alive tmux server.
 #
-# After the drop the agent has no NET_ADMIN and cannot alter the firewall, but the kernel
-# netns rules keep filtering. Plan: Component 3.
+# Required capabilities for the ROOT stage (on top of --cap-drop=ALL):
+#   NET_ADMIN, NET_RAW  -> iptables/ipset firewall
+#   SETUID, SETGID      -> gosu privilege drop
+#   DAC_OVERRIDE        -> read root/foreign-owned /run/secrets/* across Docker Desktop mounts
+# After the gosu drop the agent runs as a normal user with NO capabilities; combined with
+# --security-opt=no-new-privileges it cannot regain them.  (Plan: Component 3; resolves
+# the NET_ADMIN/cap-ordering deferred question empirically.)
 set -euo pipefail
 
 AGENT_USER="${AGENT_USER:-agent}"
+log() { printf '[entrypoint] %s\n' "$*"; }
+
+# ===========================================================================
+# STAGE 2 — running as the agent (re-exec'd via gosu; secrets arrive via env)
+# ===========================================================================
+if [[ "${CLAUDE_BOX_STAGE:-}" == "agent" ]]; then
+  umask 077
+  ENV_FILE="${HOME}/.claude-box.env"
+  : >"${ENV_FILE}"
+  if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
+    # %q-quote so a key with shell metacharacters can't break the sourced file.
+    printf 'export ANTHROPIC_API_KEY=%q\n' "${ANTHROPIC_API_KEY}" >>"${ENV_FILE}"
+    log "Anthropic API key written to agent env"
+  else
+    log "WARNING: no Anthropic key — claude will not authenticate"
+  fi
+
+  # Source creds in every agent shell (.zshenv is read by login + non-login zsh).
+  ZSHENV="${HOME}/.zshenv"
+  if ! grep -q '.claude-box.env' "${ZSHENV}" 2>/dev/null; then
+    # shellcheck disable=SC2016
+    printf '%s\n' '[ -f "$HOME/.claude-box.env" ] && source "$HOME/.claude-box.env"' >>"${ZSHENV}"
+  fi
+
+  if [[ -n "${GH_TOKEN:-}" ]]; then
+    if printf '%s' "${GH_TOKEN}" | gh auth login --with-token 2>/dev/null; then
+      gh auth setup-git >/dev/null 2>&1 || true
+      log "GitHub CLI authenticated for ${USER}"
+    else
+      log "WARNING: gh auth login failed (token invalid?)"
+    fi
+  else
+    log "WARNING: no GitHub token — git/gh will be unauthenticated"
+  fi
+
+  case "${1:-keepalive}" in
+    keepalive)
+      log "starting tmux server (session 'box')"
+      tmux new-session -d -s box "exec zsh -l" || log "WARNING: tmux session start failed"
+      log "ready — attach with: docker exec -it <container> tmux attach -t box"
+      # Keep PID 1 alive. (A real init like tini is a Phase 6 polish item.)
+      exec sleep infinity
+      ;;
+    shell)
+      exec zsh -l
+      ;;
+    *)
+      exec "$@"
+      ;;
+  esac
+fi
+
+# ===========================================================================
+# STAGE 1 — running as root
+# ===========================================================================
 GH_TOKEN_FILE="${GH_TOKEN_FILE:-/run/secrets/gh_token}"
 ANTHROPIC_KEY_FILE="${ANTHROPIC_KEY_FILE:-/run/secrets/anthropic_key}"
 
-log() { printf '[entrypoint] %s\n' "$*"; }
-
-AGENT_HOME="$(getent passwd "${AGENT_USER}" | cut -d: -f6)"
-[[ -n "${AGENT_HOME}" ]] || { echo "[entrypoint] ERROR: user ${AGENT_USER} not found" >&2; exit 1; }
-
-# --- 1. Firewall (root) -------------------------------------------------------------
 if [[ "${CLAUDE_BOX_SKIP_FIREWALL:-0}" == "1" ]]; then
   log "WARNING: CLAUDE_BOX_SKIP_FIREWALL=1 — egress allowlist DISABLED (debug only)"
 else
@@ -27,63 +80,21 @@ else
   /usr/local/bin/init-firewall.sh
 fi
 
-# --- 2. Credentials -> agent home, mode 0600, never logged ---------------------------
+# Read secrets into the environment (never echoed) to hand to the agent stage.
 set +x
-ENV_FILE="${AGENT_HOME}/.claude-box.env"
-: >"${ENV_FILE}"
-chmod 600 "${ENV_FILE}"
-
+export ANTHROPIC_API_KEY=""
+export GH_TOKEN=""
 if [[ -r "${ANTHROPIC_KEY_FILE}" ]]; then
-  # %q-quote so a key with shell metacharacters can't break the sourced file.
-  printf 'export ANTHROPIC_API_KEY=%q\n' "$(cat "${ANTHROPIC_KEY_FILE}")" >>"${ENV_FILE}"
-  log "Anthropic API key loaded into agent env"
+  ANTHROPIC_API_KEY="$(cat "${ANTHROPIC_KEY_FILE}")"
 else
-  log "WARNING: no Anthropic key at ${ANTHROPIC_KEY_FILE} — claude will not authenticate"
+  log "no Anthropic key at ${ANTHROPIC_KEY_FILE}"
 fi
-
-# Source the creds in every agent shell (.zshenv is read by login + non-login zsh, so
-# `docker exec <c> zsh -lc 'claude ...'` and tmux shells both pick it up).
-ZSHENV="${AGENT_HOME}/.zshenv"
-if ! grep -q '.claude-box.env' "${ZSHENV}" 2>/dev/null; then
-  # Written verbatim — $HOME must expand at shell-startup, not now.
-  # shellcheck disable=SC2016
-  echo '[ -f "$HOME/.claude-box.env" ] && source "$HOME/.claude-box.env"' >>"${ZSHENV}"
-fi
-chown "${AGENT_USER}:${AGENT_USER}" "${ENV_FILE}" "${ZSHENV}" 2>/dev/null || true
-
 if [[ -r "${GH_TOKEN_FILE}" ]]; then
-  # Authenticate gh as the agent, token via stdin (never in argv/env/remote URL).
-  if gosu "${AGENT_USER}" gh auth login --with-token <"${GH_TOKEN_FILE}" 2>/dev/null; then
-    gosu "${AGENT_USER}" gh auth setup-git >/dev/null 2>&1 || true
-    log "GitHub CLI authenticated for ${AGENT_USER}"
-  else
-    log "WARNING: gh auth login failed (token invalid or no egress yet?)"
-  fi
+  GH_TOKEN="$(cat "${GH_TOKEN_FILE}")"
 else
-  log "WARNING: no GitHub token at ${GH_TOKEN_FILE} — git/gh will be unauthenticated"
+  log "no GitHub token at ${GH_TOKEN_FILE}"
 fi
 
-# --- 3. Drop to the agent and keep alive --------------------------------------------
-# Load creds into the env we hand to the agent's processes (tmux server inherits this).
-# shellcheck disable=SC1090
-[[ -r "${ENV_FILE}" ]] && source "${ENV_FILE}"
-
-case "${1:-keepalive}" in
-  keepalive)
-    log "dropping to ${AGENT_USER}; starting tmux server (session 'box')"
-    # Start a detached tmux session owned by the agent; it daemonizes and persists.
-    gosu "${AGENT_USER}" tmux new-session -d -s box "exec zsh -l" \
-      || log "WARNING: failed to start tmux session 'box'"
-    log "ready — attach with: docker exec -it <container> tmux attach -t box"
-    # Keep PID 1 alive as the agent. (A real init like tini is a Phase 6 polish item;
-    # for now sleep keeps the container up and the tmux daemon reparents to it.)
-    exec gosu "${AGENT_USER}" sleep infinity
-    ;;
-  shell)
-    exec gosu "${AGENT_USER}" zsh -l
-    ;;
-  *)
-    # Arbitrary command, run as the agent (e.g. the orchestrator in later phases).
-    exec gosu "${AGENT_USER}" "$@"
-    ;;
-esac
+export CLAUDE_BOX_STAGE="agent"
+log "dropping to ${AGENT_USER}"
+exec gosu "${AGENT_USER}" "$0" "$@"
