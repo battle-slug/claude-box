@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 #
-# plugin-test.sh — Phase 3 gate. Verifies plugin parity: the three declared plugins
-# are baked into the seed and LOAD in a headless session inside the sandbox.
-#   superpowers@claude-plugins-official · swift-lsp@claude-plugins-official
-#   compound-engineering@compound-engineering-plugin
+# plugin-test.sh — Phase 3 gate. Verifies the compound-engineering plugin is seeded into
+# the image and LOADS deterministically in a headless session inside the sandbox, with its
+# ce-* commands available.
 #
 # Requires Docker running + a Claude credential in secrets/. Usage: docker/plugin-test.sh
 set -euo pipefail
@@ -22,35 +21,31 @@ if [[ ! -r secrets/oauth_token && ! -r secrets/anthropic_key ]]; then
   echo "SKIP: no Claude credential in secrets/ (needed to start a session)"; exit 0
 fi
 
+"$BOX" down "$NAME" --purge >/dev/null 2>&1 || true
+
 echo "==> [1/3] build + seed baked into image"
 "$BOX" build >/dev/null
-SEEDED="$(docker run --rm --entrypoint sh "$IMAGE" -c 'jq -r ".plugins|keys[]" /opt/claude-seed/installed_plugins.json 2>/dev/null')"
-for p in superpowers swift-lsp compound-engineering; do
-  echo "$SEEDED" | grep -q "$p" || fail "plugin '$p' missing from seed"
-done
-docker run --rm --entrypoint sh "$IMAGE" -c 'test -d /opt/claude-seed/marketplaces/claude-plugins-official/plugins/superpowers' \
-  || fail "superpowers not bundled into the marketplace"
-pass "all three plugins seeded; superpowers bundled"
+docker run --rm --entrypoint sh "$IMAGE" -c 'jq -e ".plugins[\"compound-engineering@compound-engineering-plugin\"]" /opt/claude-seed/installed_plugins.json >/dev/null' \
+  || fail "compound-engineering not in the seed"
+pass "compound-engineering seeded"
 
 echo "==> [2/3] up"
 "$BOX" up "$REPO" --name "$NAME" >/dev/null
 docker ps --format '{{.Names}}' | grep -qx "$C" || fail "container not running"
 pass "container running"
 
-echo "==> [3/3] headless plugin load (INFORMATIONAL — upstream -p activation is nondeterministic)"
-# NOTE: Claude Code's headless `-p` plugin activation is nondeterministic in a container
-# (loads all three or none, varying per fresh container) — an upstream bug, independent of
-# this seed (open issues #23737 / #28310 / #45323). The seed itself (steps 1-2) is correct
-# and deterministic, so the gate keys on that. We report the load count for visibility but
-# do NOT fail on it.
+echo "==> [3/3] plugin loads in headless session + ce-* commands available"
 LOADED="$(docker exec -u agent "$C" zsh -lc 'cd /workspace/Hello-World && claude -p "hi" --output-format stream-json --verbose 2>/dev/null | head -1' \
   | python3 -c 'import sys,json
-try:
-  d=json.loads(sys.stdin.read().strip()); print(",".join(sorted(p.get("name") for p in d.get("plugins",[]))) or "(none this run)")
-except Exception: print("(could not parse init)")' 2>/dev/null || echo "(n/a)")"
-echo "   this run loaded: ${LOADED}"
-echo "   (nondeterministic upstream — verify in an interactive session: claude-box attach)"
+d=json.loads(sys.stdin.read().strip())
+print("compound-engineering" in [p.get("name") for p in d.get("plugins",[])] and not (d.get("plugin_errors") or []))')"
+[[ "$LOADED" == "True" ]] || fail "compound-engineering did not load cleanly"
+pass "compound-engineering loaded, no plugin_errors"
+
+CE="$(docker exec -u agent "$C" zsh -lc 'cd /workspace/Hello-World && claude -p "List only names of your slash commands starting with ce-, comma-separated, nothing else." 2>/dev/null' | tr -d '\n')"
+echo "$CE" | grep -q 'ce-brainstorm' || fail "ce-* commands not available (got: ${CE})"
+pass "ce-* commands available (ce-brainstorm, ce-plan, ce-work, …)"
 
 "$BOX" down "$NAME" --purge >/dev/null
 trap - EXIT
-echo "==> PHASE 3 GATE PASSED (seed correct; headless load is upstream-nondeterministic)"
+echo "==> PHASE 3 PLUGIN TEST PASSED"

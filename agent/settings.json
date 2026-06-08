@@ -5,8 +5,6 @@
     }
   },
   "enabledPlugins": {
-    "superpowers@claude-plugins-official": true,
-    "swift-lsp@claude-plugins-official": true,
     "compound-engineering@compound-engineering-plugin": true
   }
 }

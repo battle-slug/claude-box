@@ -66,8 +66,8 @@ COPY docker/seed-plugins.sh /usr/local/bin/seed-plugins.sh
 RUN chmod 0755 /usr/local/bin/seed-plugins.sh && /usr/local/bin/seed-plugins.sh
 
 # --- runtime env: plugin seed + quiet the network behind the allowlist ------------
-# Plugins are pre-seeded read-only at /opt/claude-seed and loaded via SEED_DIR; the seed
-# bundles superpowers (normally an external-source plugin) so it loads headlessly too.
+# The compound-engineering plugin is pre-seeded read-only at /opt/claude-seed and loaded
+# via SEED_DIR (a single bundled plugin loads deterministically, incl. headless `-p`).
 ENV CLAUDE_CONFIG_DIR=/home/${USERNAME}/.claude \
     CLAUDE_CODE_PLUGIN_SEED_DIR=/opt/claude-seed \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \

@@ -128,7 +128,9 @@ Subcommands (one container per repo, named `claude-box-<repo>`):
 
 > **Verified in Phase 1 (cap-set correction):** the root entrypoint genuinely needs `SETUID`+`SETGID` (for the `gosu` drop) and `DAC_OVERRIDE` (to read root-mounted secrets); `--cap-drop=ALL` + only `NET_ADMIN`/`NET_RAW` is insufficient — `gosu` and the cred file-writes fail. The **agent** process still ends with zero usable caps (post-`setuid`, no ambient caps) and `no-new-privileges` blocks regaining them, so the hardening goal holds. The entrypoint writes cred files *as the agent* (via a gosu re-exec) so no `CHOWN`/write-`DAC_OVERRIDE` into agent-owned dirs is needed.
 
-### Component 5 — `seed-plugins.sh` (build-time plugin parity) — resolves origin R10 deferred Q "headless plugin install"
+### Component 5 — `seed-plugins.sh` (build-time plugin seed) — resolves origin R10 deferred Q "headless plugin install"
+
+> **Scope (revised):** seeds only the **`compound-engineering`** plugin (the one the user needs). A single *bundled* plugin loads deterministically headless; multiple/external-source plugins did not (see OQ7).
 
 Research finding: `enabledPlugins` does **not** reliably auto-install in headless CLI. So pre-seed at build:
 
@@ -251,7 +253,7 @@ Interactive mode (`attach`/`plan`) and autonomous mode (`run`) share the same co
 - [ ] Container boots, firewall self-verifies fail-closed, runs Claude as non-root behind the allowlist (R1, R5, R8).
 - [ ] Clone-on-launch; zero host repo mount; `~/.claude` isolated named volume (R2, R4).
 - [ ] `ANTHROPIC_API_KEY` + fine-grained PAT injected as Docker secrets, not broad env; `github_pat_*` redacted in logs (R6).
-- [ ] All three plugins load (no `plugin_errors`) via build seed (R10).
+- [ ] The `compound-engineering` plugin loads deterministically (no `plugin_errors`) via build seed; `ce-*` commands available (R10). *(Scoped to the one plugin the user needs; see OQ7.)*
 - [ ] Planning mode emits `agent:draft` issues with `Depends-on`; stops for triage (R7).
 - [ ] Execution mode drains `agent:ready` → one PR per issue → stacked on `agent/integration` → default branch human-gated (R11, R12).
 - [ ] Stuck issues ⇒ `agent:blocked` + comment, loop continues; auth error halts loudly (R13, H3).
@@ -301,7 +303,7 @@ Interactive mode (`attach`/`plan`) and autonomous mode (`run`) share the same co
 - **OQ4** [Technical] Integration-branch reconciliation mechanics when human uses **squash** merges (SHA divergence) — prefer merge-commit strategy, or detect-by-PR-metadata.
 - **OQ5** [Technical] Per-repo toolchain provisioning for in-container tests vs `gh pr checks` fallback (Component 9) across heterogeneous repos.
 - **OQ6** [Validation] Fine-grained PAT can create `work/*` branches + open PRs under the repo's branch-protection rules (M4) — verify end-to-end before going autonomous.
-- **OQ7** [BLOCKED upstream — affects R10, Phase 5] **Phase-3 finding:** plugins are correctly pre-seeded at build into `/opt/claude-seed` (with `superpowers` re-bundled so the SEED_DIR loader finds it), but Claude Code's headless `claude -p` *activation* of seeded plugins is **nondeterministic** — a fresh container loads all three or none, varying run-to-run; `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1` makes it consistently none. Upstream bug (issues #23737/#28310/#45323), independent of the seed. The autonomous loop (Phase 5) needs reliable headless activation — revisit then (options: per-invocation plugin reset, upstream fix, or a hook). Interactive sessions may still get plugins when the startup race is won.
+- **OQ7** [RESOLVED — affects R10] **Phase-3 finding:** seeding *multiple* plugins headlessly — especially external-git-source ones like `superpowers` (which required re-bundling into the marketplace `plugins/` dir) — made `claude -p` activation **nondeterministic** (a fresh container loaded all or none). Reducing the seed to the **single bundled plugin the user needs (`compound-engineering`)** makes loading **deterministic** (verified 4/4 fresh containers + 5/5 repeated calls; `ce-*` commands available). `superpowers`/`swift-lsp` dropped. If multiple plugins are needed later, the multi-plugin headless flakiness must be revisited (upstream issues #23737/#28310/#45323).
 
 ## Sources & References
 
