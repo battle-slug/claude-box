@@ -24,12 +24,20 @@ if [[ "${CLAUDE_BOX_STAGE:-}" == "agent" ]]; then
   umask 077
   ENV_FILE="${HOME}/.claude-box.env"
   : >"${ENV_FILE}"
-  if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
-    # %q-quote so a key with shell metacharacters can't break the sourced file.
+  # Credential precedence: a subscription OAuth token (claude setup-token) is preferred.
+  # If an API key were ALSO present Claude Code would let the API key win, so we omit it
+  # when an OAuth token is provided, to keep billing on the subscription. (%q-quote so a
+  # value with shell metacharacters can't break the sourced file.)
+  if [[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]]; then
+    printf 'export CLAUDE_CODE_OAUTH_TOKEN=%q\n' "${CLAUDE_CODE_OAUTH_TOKEN}" >>"${ENV_FILE}"
+    [[ -n "${ANTHROPIC_API_KEY:-}" ]] && \
+      log "NOTE: both OAuth token and API key supplied — using the OAuth (subscription) token"
+    log "Claude OAuth subscription token written to agent env"
+  elif [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
     printf 'export ANTHROPIC_API_KEY=%q\n' "${ANTHROPIC_API_KEY}" >>"${ENV_FILE}"
     log "Anthropic API key written to agent env"
   else
-    log "WARNING: no Anthropic key — claude will not authenticate"
+    log "WARNING: no Claude credential (OAuth token or API key) — claude will not authenticate"
   fi
 
   # Source creds in every agent shell (.zshenv is read by login + non-login zsh).
@@ -72,6 +80,7 @@ fi
 # ===========================================================================
 GH_TOKEN_FILE="${GH_TOKEN_FILE:-/run/secrets/gh_token}"
 ANTHROPIC_KEY_FILE="${ANTHROPIC_KEY_FILE:-/run/secrets/anthropic_key}"
+OAUTH_TOKEN_FILE="${OAUTH_TOKEN_FILE:-/run/secrets/oauth_token}"
 
 if [[ "${CLAUDE_BOX_SKIP_FIREWALL:-0}" == "1" ]]; then
   log "WARNING: CLAUDE_BOX_SKIP_FIREWALL=1 — egress allowlist DISABLED (debug only)"
@@ -82,12 +91,17 @@ fi
 
 # Read secrets into the environment (never echoed) to hand to the agent stage.
 set +x
+export CLAUDE_CODE_OAUTH_TOKEN=""
 export ANTHROPIC_API_KEY=""
 export GH_TOKEN=""
+if [[ -r "${OAUTH_TOKEN_FILE}" ]]; then
+  CLAUDE_CODE_OAUTH_TOKEN="$(cat "${OAUTH_TOKEN_FILE}")"
+fi
 if [[ -r "${ANTHROPIC_KEY_FILE}" ]]; then
   ANTHROPIC_API_KEY="$(cat "${ANTHROPIC_KEY_FILE}")"
-else
-  log "no Anthropic key at ${ANTHROPIC_KEY_FILE}"
+fi
+if [[ -z "${CLAUDE_CODE_OAUTH_TOKEN}" && -z "${ANTHROPIC_API_KEY}" ]]; then
+  log "no Claude credential at ${OAUTH_TOKEN_FILE} or ${ANTHROPIC_KEY_FILE}"
 fi
 if [[ -r "${GH_TOKEN_FILE}" ]]; then
   GH_TOKEN="$(cat "${GH_TOKEN_FILE}")"

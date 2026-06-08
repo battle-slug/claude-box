@@ -23,6 +23,7 @@ docker build -t "${IMAGE}" .
 
 echo "==> [2/4] booting container (firewall must self-verify or the container won't stay up)"
 SECRET_ARGS=()
+[[ -r secrets/oauth_token ]]   && SECRET_ARGS+=(-v "${ROOT}/secrets/oauth_token:/run/secrets/oauth_token:ro")
 [[ -r secrets/anthropic_key ]] && SECRET_ARGS+=(-v "${ROOT}/secrets/anthropic_key:/run/secrets/anthropic_key:ro")
 [[ -r secrets/gh_token ]]      && SECRET_ARGS+=(-v "${ROOT}/secrets/gh_token:/run/secrets/gh_token:ro")
 
@@ -62,12 +63,12 @@ echo "${RUNUSER:-unknown}"
 [[ "${RUNUSER}" == "agent" ]] || { echo "   !! expected agent-owned processes — FAIL"; exit 1; }
 
 echo "==> [4/4] claude headless check"
-if [[ -r secrets/anthropic_key ]]; then
+if [[ -r secrets/oauth_token || -r secrets/anthropic_key ]]; then
   echo "   running: claude -p 'reply with the single word: pong'"
   docker exec "${CONTAINER}" zsh -lc 'claude -p "reply with the single word: pong" --output-format text' \
-    || { echo "   !! claude -p failed (check key / model access)"; exit 1; }
+    || { echo "   !! claude -p failed (check credential / model access / allowlist)"; exit 1; }
 else
-  echo "   SKIPPED — no secrets/anthropic_key present (see secrets/README.md)"
+  echo "   SKIPPED — no Claude credential (secrets/oauth_token or secrets/anthropic_key); see secrets/README.md"
 fi
 
 echo "==> PHASE 1 SMOKE TEST PASSED"
