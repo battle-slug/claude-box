@@ -14,12 +14,28 @@ token + a Claude key, injected as Docker secrets).
 | Phase | Scope | State |
 |-------|-------|-------|
 | **1** | Hardened container + egress firewall + auth foundation | **✅ done** (full gate passes incl. `claude -p` via subscription token) |
-| 2 | `claude-box` launcher, clone-on-launch, interactive attach | todo |
+| **2** | `claude-box` launcher, clone-on-launch, interactive attach | **✅ done** (launch test passes) |
 | 3 | Plugin parity (build-time seed) | todo |
 | 4 | Agent operating model + planning mode | todo |
 | 5 | Autonomous orchestrator loop + per-issue state machine | todo |
 | 6 | Hardening, resource tuning, per-repo toolchains | todo |
 | 7 | Docs & institutional learnings | todo |
+
+## Use it (interactive)
+
+Once a Claude credential is in `secrets/` (see `secrets/README.md`):
+
+```bash
+bin/claude-box up <owner/repo>        # build if needed, launch, clone the repo fresh
+bin/claude-box attach <owner/repo>    # interactive Claude in a tmux session (Ctrl-b d to detach)
+bin/claude-box status                 # list sandboxes
+bin/claude-box down <owner/repo>      # stop & remove (--purge also drops the home volume)
+```
+
+- `<owner/repo>` is cloned over the allowlisted network into `/workspace/<repo>`; the agent
+  starts there. Public repos need no token; **private repos / pushing need `secrets/gh_token`**.
+- `~/.claude` (history/config) persists in a per-repo named volume; `/workspace` is fresh each launch.
+- Detach with `Ctrl-b d` — the session keeps running; re-`attach` anytime.
 
 ## Phase 1 — build & verify
 

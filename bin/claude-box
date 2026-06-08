@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+#
+# claude-box — launcher for the hardened, autonomous Claude Code sandbox.
+#
+# One container per repo, named claude-box-<key>. Each `up` clones the repo FRESH into a
+# per-launch /workspace volume; the agent's home (~/.claude, gh config, history) persists
+# in a per-repo named volume. The container runs Claude as non-root behind a default-deny
+# egress allowlist with the full hardening flag set. No listening service — you attach via
+# tmux through `docker exec`.
+#
+# Plan: docs/plans/2026-06-08-001-...-plan.md (Component 4, Phase 2).  bash 3.2 compatible.
+set -euo pipefail
+
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IMAGE="${CLAUDE_BOX_IMAGE:-claude-box:latest}"
+SECRETS_DIR="${CLAUDE_BOX_SECRETS:-${PROJECT_ROOT}/secrets}"
+
+# Resource caps (override via env). Sized to allow subagent fan-out without exhausting host.
+MEM="${CLAUDE_BOX_MEM:-6g}"
+CPUS="${CLAUDE_BOX_CPUS:-3}"
+PIDS="${CLAUDE_BOX_PIDS:-512}"
+
+c_blue=$'\033[1;34m'; c_red=$'\033[1;31m'; c_dim=$'\033[2m'; c_off=$'\033[0m'
+log() { printf '%s[claude-box]%s %s\n' "$c_blue" "$c_off" "$*"; }
+err() { printf '%s[claude-box] ERROR:%s %s\n' "$c_red" "$c_off" "$*" >&2; }
+die() { err "$*"; exit 1; }
+
+usage() {
+  cat <<EOF
+claude-box — hardened autonomous Claude Code sandbox
+
+Usage:
+  claude-box build [--no-cache]               Build the image ($IMAGE)
+  claude-box up <repo> [--name N] [--build]   Launch a sandbox; clone <repo> fresh
+  claude-box attach <repo|name>               Attach to the interactive tmux session
+  claude-box shell <repo|name>                Open a one-off agent shell
+  claude-box status [<repo|name>]             Show sandboxes (and cloned repo)
+  claude-box down <repo|name> [--purge]       Stop & remove (--purge drops the home volume)
+  claude-box help
+
+  <repo> is owner/name or a git URL.
+  Secrets (in ${SECRETS_DIR}):
+    oauth_token | anthropic_key   Claude auth (one required)
+    gh_token                      GitHub PAT (needed only for private repos / push)
+EOF
+}
+
+require_docker() { docker info >/dev/null 2>&1 || die "Docker daemon not reachable (is Docker Desktop running?)"; }
+image_exists()   { docker image inspect "$IMAGE" >/dev/null 2>&1; }
+container_running() { docker ps      --format '{{.Names}}' | grep -qx "$1"; }
+container_exists()  { docker ps -a   --format '{{.Names}}' | grep -qx "$1"; }
+
+# repo/name -> lowercase container key (strip scheme/host/.git, non-alnum -> -)
+key_for() {
+  printf '%s' "$1" \
+    | sed -E 's#^[a-zA-Z]+://[^/]+/##; s#^git@[^:]+:##; s#\.git$##; s#[^A-Za-z0-9]+#-#g; s#^-+##; s#-+$##' \
+    | tr '[:upper:]' '[:lower:]'
+}
+
+cmd_build() {
+  require_docker
+  local args=()
+  [[ "${1:-}" == "--no-cache" ]] && args+=(--no-cache)
+  log "building $IMAGE from ${PROJECT_ROOT}"
+  docker build ${args[@]+"${args[@]}"} -t "$IMAGE" "$PROJECT_ROOT"
+}
+
+cmd_up() {
+  require_docker
+  local repo="" name="" do_build=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --name)  name="${2:-}"; shift 2 ;;
+      --build) do_build=1; shift ;;
+      -*)      die "unknown flag: $1" ;;
+      *)       repo="$1"; shift ;;
+    esac
+  done
+  [[ -n "$repo" ]] || { usage; die "up: missing <repo>"; }
+
+  if [[ ! -r "${SECRETS_DIR}/oauth_token" && ! -r "${SECRETS_DIR}/anthropic_key" ]]; then
+    die "no Claude credential in ${SECRETS_DIR} (oauth_token or anthropic_key) — see secrets/README.md"
+  fi
+
+  local key container home_vol
+  key="$(key_for "${name:-$repo}")"
+  container="claude-box-${key}"
+  home_vol="claude-box-${key}-home"
+
+  container_exists "$container" && die "sandbox '${container}' already exists — 'claude-box down ${key}' first, or attach"
+  { image_exists && [[ "$do_build" == 0 ]]; } || cmd_build
+  docker volume create "$home_vol" >/dev/null
+
+  local run_args=(
+    -d --name "$container" --hostname claude-box
+    --cap-drop=ALL
+    --cap-add=NET_ADMIN --cap-add=NET_RAW
+    --cap-add=SETUID --cap-add=SETGID --cap-add=DAC_OVERRIDE
+    --security-opt=no-new-privileges
+    --read-only
+    --tmpfs "/tmp:rw,nosuid,size=512m"
+    --tmpfs "/run:rw,nosuid,size=64m"
+    --mount "type=volume,src=${home_vol},dst=/home/agent"
+    --mount "type=volume,dst=/workspace"
+    --pids-limit="$PIDS" --memory="$MEM" --memory-swap="$MEM" --cpus="$CPUS"
+    --ulimit nofile=4096:4096
+    -e "CLAUDE_BOX_REPO=${repo}"
+  )
+  [[ -r "${SECRETS_DIR}/oauth_token" ]]   && run_args+=(-v "${SECRETS_DIR}/oauth_token:/run/secrets/oauth_token:ro")
+  [[ -r "${SECRETS_DIR}/anthropic_key" ]] && run_args+=(-v "${SECRETS_DIR}/anthropic_key:/run/secrets/anthropic_key:ro")
+  [[ -r "${SECRETS_DIR}/gh_token" ]]      && run_args+=(-v "${SECRETS_DIR}/gh_token:/run/secrets/gh_token:ro")
+
+  log "launching ${container} (repo: ${repo})"
+  docker run "${run_args[@]}" "$IMAGE" >/dev/null
+
+  # Wait for the firewall + clone to settle (container exits on fail-closed firewall).
+  local repo_name dest="" waited=0
+  repo_name="$(basename "${repo%.git}")"
+  printf '%s[claude-box]%s ' "$c_blue" "$c_off"
+  while [[ "$waited" -lt 30 ]]; do
+    if ! container_running "$container"; then
+      echo; err "container exited — likely firewall verification failed. Recent logs:"
+      docker logs "$container" 2>&1 | tail -25 | sed 's/^/  | /'
+      die "inspect with: docker logs ${container}"
+    fi
+    if docker exec -u agent "$container" test -d "/workspace/${repo_name}/.git" 2>/dev/null; then
+      dest="/workspace/${repo_name}"; echo; break
+    fi
+    printf '.'; sleep 1; waited=$((waited + 1))
+  done
+  [[ -n "$dest" ]] || echo
+
+  docker logs "$container" 2>&1 | tail -12 | sed 's/^/  | /'
+  if [[ -n "$dest" ]]; then
+    log "ready — repo cloned to ${dest}"
+  else
+    log "ready — (repo clone not detected yet; check 'claude-box status ${key}')"
+  fi
+  printf '       %sattach:%s claude-box attach %s\n' "$c_dim" "$c_off" "$key"
+}
+
+_resolve_container() {
+  [[ $# -ge 1 && -n "${1:-}" ]] || die "missing <repo|name>"
+  local container
+  container="claude-box-$(key_for "$1")"
+  container_exists "$container" || die "no sandbox '${container}' (try 'claude-box status')"
+  printf '%s' "$container"
+}
+
+cmd_attach() {
+  require_docker
+  local container; container="$(_resolve_container "${1:-}")"
+  container_running "$container" || die "sandbox '${container}' is not running"
+  exec docker exec -it -u agent "$container" tmux attach -t box
+}
+
+cmd_shell() {
+  require_docker
+  local container; container="$(_resolve_container "${1:-}")"
+  container_running "$container" || die "sandbox '${container}' is not running"
+  exec docker exec -it -u agent "$container" zsh -l
+}
+
+cmd_status() {
+  require_docker
+  if [[ $# -ge 1 && -n "${1:-}" ]]; then
+    local container; container="claude-box-$(key_for "$1")"
+    docker ps -a --filter "name=^${container}$" --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+    if container_running "$container"; then
+      echo "${c_dim}--- /workspace ---${c_off}"
+      docker exec -u agent "$container" sh -lc '
+        for d in /workspace/*/; do
+          [ -d "$d/.git" ] && printf "  %s @ %s\n" "$d" "$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+        done' 2>/dev/null || true
+    fi
+  else
+    docker ps -a --filter "name=^claude-box-" --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+  fi
+}
+
+cmd_down() {
+  require_docker
+  local purge=0 target=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in --purge) purge=1; shift ;; *) target="$1"; shift ;; esac
+  done
+  [[ -n "$target" ]] || die "down: missing <repo|name>"
+  local key container home_vol
+  key="$(key_for "$target")"; container="claude-box-${key}"; home_vol="claude-box-${key}-home"
+  log "removing ${container} (+ its fresh /workspace volume)"
+  docker rm -f -v "$container" >/dev/null 2>&1 || true
+  if [[ "$purge" == 1 ]]; then
+    log "purging home volume ${home_vol}"
+    docker volume rm "$home_vol" >/dev/null 2>&1 || true
+  fi
+  log "done"
+}
+
+main() {
+  local cmd="${1:-help}"; shift || true
+  case "$cmd" in
+    build)            cmd_build  "$@" ;;
+    up)               cmd_up     "$@" ;;
+    attach)           cmd_attach "$@" ;;
+    shell)            cmd_shell  "$@" ;;
+    status)           cmd_status "$@" ;;
+    down)             cmd_down   "$@" ;;
+    help|-h|--help)   usage ;;
+    *)                err "unknown command: ${cmd}"; usage; exit 1 ;;
+  esac
+}
+
+main "$@"

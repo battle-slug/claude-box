@@ -58,18 +58,45 @@ if [[ "${CLAUDE_BOX_STAGE:-}" == "agent" ]]; then
     log "WARNING: no GitHub token — git/gh will be unauthenticated"
   fi
 
+  # Clone-on-launch: fetch the target repo fresh into /workspace (a per-launch volume).
+  start_dir="/workspace"
+  if [[ -n "${CLAUDE_BOX_REPO:-}" ]]; then
+    case "${CLAUDE_BOX_REPO}" in
+      *://*|git@*) repo_url="${CLAUDE_BOX_REPO}" ;;
+      */*)         repo_url="https://github.com/${CLAUDE_BOX_REPO%.git}.git" ;;
+      *)           repo_url="${CLAUDE_BOX_REPO}" ;;
+    esac
+    repo_name="$(basename "${CLAUDE_BOX_REPO%.git}")"
+    dest="/workspace/${repo_name}"
+    if [[ -d "${dest}/.git" ]]; then
+      log "repo already present at ${dest}"
+      start_dir="${dest}"
+    else
+      log "cloning ${repo_url} -> ${dest}"
+      if git clone --no-progress "${repo_url}" "${dest}"; then
+        start_dir="${dest}"
+        log "clone complete"
+      else
+        log "WARNING: clone failed — starting in /workspace"
+      fi
+    fi
+  fi
+
   case "${1:-keepalive}" in
     keepalive)
-      log "starting tmux server (session 'box')"
-      tmux new-session -d -s box "exec zsh -l" || log "WARNING: tmux session start failed"
+      log "starting tmux server (session 'box') in ${start_dir}"
+      tmux new-session -d -s box -c "${start_dir}" "exec zsh -l" \
+        || log "WARNING: tmux session start failed"
       log "ready — attach with: docker exec -it <container> tmux attach -t box"
       # Keep PID 1 alive. (A real init like tini is a Phase 6 polish item.)
       exec sleep infinity
       ;;
     shell)
+      cd "${start_dir}" 2>/dev/null || true
       exec zsh -l
       ;;
     *)
+      cd "${start_dir}" 2>/dev/null || true
       exec "$@"
       ;;
   esac
