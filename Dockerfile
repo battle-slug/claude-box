@@ -69,7 +69,8 @@ RUN chmod 0755 /usr/local/bin/seed-plugins.sh && /usr/local/bin/seed-plugins.sh
 COPY agent/prompts /opt/claude-box/prompts
 COPY agent/CLAUDE.md /opt/claude-box/CLAUDE.md
 COPY docker/cb-ensure-labels.sh /usr/local/bin/cb-ensure-labels
-RUN chmod 0755 /usr/local/bin/cb-ensure-labels
+COPY orchestrator/loop.sh /usr/local/bin/cb-orchestrator
+RUN chmod 0755 /usr/local/bin/cb-ensure-labels /usr/local/bin/cb-orchestrator
 
 # --- runtime env: plugin seed + quiet the network behind the allowlist ------------
 # The compound-engineering plugin is pre-seeded read-only at /opt/claude-seed and loaded

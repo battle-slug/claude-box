@@ -37,6 +37,10 @@ Usage:
   claude-box plan <repo|name> "<goal>" [--dry-run]
                                               Planning mode: decompose <goal> into
                                               agent:draft issues (--dry-run: propose only)
+  claude-box promote <repo|name> <issue#>     Promote an issue agent:draft -> agent:ready
+  claude-box run <repo|name> [--max-issues N] [--test-cmd CMD] [--dry-run] [--force-lease]
+                                              Autonomous loop: work the agent:ready queue
+                                              (branch -> implement -> PR -> integrate -> close)
   claude-box status [<repo|name>]             Show sandboxes (and cloned repo)
   claude-box down <repo|name> [--purge]       Stop & remove (--purge drops the home volume)
   claude-box help
@@ -198,6 +202,53 @@ MODE=${mode}"
     zsh -lc "cd '$workdir' && claude -p \"\$CLAUDE_BOX_PROMPT\" --append-system-prompt-file /opt/claude-box/prompts/planning.md --dangerously-skip-permissions"
 }
 
+cmd_promote() {
+  require_docker
+  local target="${1:-}" issue="${2:-}"
+  [[ -n "$target" && -n "$issue" ]] || die "promote: claude-box promote <repo|name> <issue-number>"
+  local container; container="$(_resolve_container "$target")"
+  local workdir; workdir="$(docker exec -u agent "$container" sh -c 'ls -d /workspace/*/ 2>/dev/null | head -1' | tr -d '\r\n')"
+  [[ -n "$workdir" ]] || die "no cloned repo in ${container}:/workspace"
+  docker exec -u agent "$container" sh -c "cd '$workdir' && gh issue edit '$issue' --remove-label agent:draft --add-label agent:ready" \
+    && log "promoted #${issue} to agent:ready"
+}
+
+cmd_run() {
+  require_docker
+  local target="" max_issues="" test_cmd="" max_turns="" dry=0 force=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --max-issues) max_issues="$2"; shift 2 ;;
+      --test-cmd)   test_cmd="$2"; shift 2 ;;
+      --max-turns)  max_turns="$2"; shift 2 ;;
+      --dry-run)    dry=1; shift ;;
+      --force-lease) force=1; shift ;;
+      -*)           die "unknown flag: $1" ;;
+      *)            target="$1"; shift ;;
+    esac
+  done
+  [[ -n "$target" ]] || { usage; die "run: claude-box run <repo|name> [--max-issues N] [--test-cmd CMD] [--dry-run] [--force-lease]"; }
+  local container; container="$(_resolve_container "$target")"
+  container_running "$container" || die "sandbox '${container}' is not running — 'claude-box up' first"
+  local workdir; workdir="$(docker exec -u agent "$container" sh -c 'ls -d /workspace/*/ 2>/dev/null | head -1' | tr -d '\r\n')"
+  [[ -n "$workdir" ]] || die "no cloned repo in ${container}:/workspace"
+  docker exec -u agent "$container" sh -c "cd '$workdir' && gh auth status" >/dev/null 2>&1 \
+    || die "GitHub not authenticated in the sandbox — add secrets/gh_token and re-'up' (the loop creates branches/PRs/issues)"
+
+  local env_args=()
+  [[ -n "$max_issues" ]] && env_args+=(-e "CB_MAX_ISSUES=$max_issues")
+  [[ -n "$test_cmd" ]]   && env_args+=(-e "CB_TEST_CMD=$test_cmd")
+  [[ -n "$max_turns" ]]  && env_args+=(-e "CB_MAX_TURNS=$max_turns")
+  local flags=""
+  [[ "$dry" == 1 ]]   && flags="${flags} --dry-run"
+  [[ "$force" == 1 ]] && flags="${flags} --force-lease"
+
+  log "running orchestrator in ${workdir}"
+  local tty_args=(-i); [[ -t 1 ]] && tty_args=(-it)
+  docker exec "${tty_args[@]}" ${env_args[@]+"${env_args[@]}"} -u agent "$container" \
+    zsh -lc "cd '$workdir' && cb-orchestrator${flags}"
+}
+
 cmd_status() {
   require_docker
   if [[ $# -ge 1 && -n "${1:-}" ]]; then
@@ -241,6 +292,8 @@ main() {
     attach)           cmd_attach "$@" ;;
     shell)            cmd_shell  "$@" ;;
     plan)             cmd_plan   "$@" ;;
+    promote)          cmd_promote "$@" ;;
+    run)              cmd_run    "$@" ;;
     status)           cmd_status "$@" ;;
     down)             cmd_down   "$@" ;;
     help|-h|--help)   usage ;;

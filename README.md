@@ -17,7 +17,7 @@ token + a Claude key, injected as Docker secrets).
 | **2** | `claude-box` launcher, clone-on-launch, interactive attach | **✅ done** (launch test passes) |
 | **3** | Plugin parity (build-time seed) | **✅ done** — `compound-engineering` loads deterministically; `ce-*` commands available |
 | **4** | Agent operating model + planning mode | **✅ done** — `claude-box plan` decomposes a goal into `agent:draft` issues |
-| 5 | Autonomous orchestrator loop + per-issue state machine | todo |
+| **5** | Autonomous orchestrator loop + per-issue state machine | **⚙️ built** — statically verified; awaiting live end-to-end run (needs `gh_token` + a writable repo) |
 | 6 | Hardening, resource tuning, per-repo toolchains | todo |
 | 7 | Docs & institutional learnings | todo |
 
@@ -56,6 +56,22 @@ acceptance criteria and `Depends-on:` ordering, and (without `--dry-run`) files 
 **`agent:draft`** for you to triage. You promote the ones to build by relabeling them
 **`agent:ready`**. Creating issues needs `secrets/gh_token` (a PAT with Issues: write) and a
 repo you can write to; `--dry-run` works on any public repo.
+
+### Autonomous mode — work the queue
+
+```bash
+bin/claude-box promote <owner/repo> <issue#>          # agent:draft -> agent:ready (your gate)
+bin/claude-box run <owner/repo> [--max-issues N] [--test-cmd "CMD"] [--dry-run] [--force-lease]
+```
+
+The orchestrator drains the **`agent:ready`** queue. Per issue it: takes a repo lease,
+reconciles an `agent/integration` branch off the default branch, branches `work/issue-<N>`,
+has Claude implement the issue, runs `--test-cmd` if given (else skips), opens a **PR to the
+default branch for you to merge**, stacks the work onto `agent/integration` so dependents
+build on it, and closes the issue. Issues it can't finish get **`agent:blocked`** + a comment
+and the loop continues. State lives in issue labels (`agent:claimed`/`pr-open`/`integrated`),
+so a crashed run resumes idempotently. The agent **never merges to your default branch** —
+that stays your decision. Needs `secrets/gh_token` with Issues/Contents/Pull-requests: write.
 
 - `<owner/repo>` is cloned over the allowlisted network into `/workspace/<repo>`; the agent
   starts there. Public repos need no token; **private repos / pushing need `secrets/gh_token`**.
