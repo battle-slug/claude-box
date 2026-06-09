@@ -65,6 +65,12 @@ COPY agent/settings.json /opt/claude-box/settings.json
 COPY docker/seed-plugins.sh /usr/local/bin/seed-plugins.sh
 RUN chmod 0755 /usr/local/bin/seed-plugins.sh && /usr/local/bin/seed-plugins.sh
 
+# --- agent operating model: mode prompts, operating-model doc, label bootstrap (Phase 4) --
+COPY agent/prompts /opt/claude-box/prompts
+COPY agent/CLAUDE.md /opt/claude-box/CLAUDE.md
+COPY docker/cb-ensure-labels.sh /usr/local/bin/cb-ensure-labels
+RUN chmod 0755 /usr/local/bin/cb-ensure-labels
+
 # --- runtime env: plugin seed + quiet the network behind the allowlist ------------
 # The compound-engineering plugin is pre-seeded read-only at /opt/claude-seed and loaded
 # via SEED_DIR (a single bundled plugin loads deterministically, incl. headless `-p`).

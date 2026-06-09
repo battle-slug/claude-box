@@ -16,7 +16,7 @@ token + a Claude key, injected as Docker secrets).
 | **1** | Hardened container + egress firewall + auth foundation | **✅ done** (full gate passes incl. `claude -p` via subscription token) |
 | **2** | `claude-box` launcher, clone-on-launch, interactive attach | **✅ done** (launch test passes) |
 | **3** | Plugin parity (build-time seed) | **✅ done** — `compound-engineering` loads deterministically; `ce-*` commands available |
-| 4 | Agent operating model + planning mode | todo |
+| **4** | Agent operating model + planning mode | **✅ done** — `claude-box plan` decomposes a goal into `agent:draft` issues |
 | 5 | Autonomous orchestrator loop + per-issue state machine | todo |
 | 6 | Hardening, resource tuning, per-repo toolchains | todo |
 | 7 | Docs & institutional learnings | todo |
@@ -43,6 +43,19 @@ bin/claude-box attach <owner/repo>    # interactive Claude in a tmux session (Ct
 bin/claude-box status                 # list sandboxes
 bin/claude-box down <owner/repo>      # stop & remove (--purge also drops the home volume)
 ```
+
+### Planning mode — turn a goal into GitHub issues
+
+```bash
+bin/claude-box plan <owner/repo> "<goal>" --dry-run   # preview the proposed issues (no writes)
+bin/claude-box plan <owner/repo> "<goal>"             # create them as agent:draft issues
+```
+
+Planning mode explores the repo, decomposes the goal into small, well-scoped issues with
+acceptance criteria and `Depends-on:` ordering, and (without `--dry-run`) files them as
+**`agent:draft`** for you to triage. You promote the ones to build by relabeling them
+**`agent:ready`**. Creating issues needs `secrets/gh_token` (a PAT with Issues: write) and a
+repo you can write to; `--dry-run` works on any public repo.
 
 - `<owner/repo>` is cloned over the allowlisted network into `/workspace/<repo>`; the agent
   starts there. Public repos need no token; **private repos / pushing need `secrets/gh_token`**.
