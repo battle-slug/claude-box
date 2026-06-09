@@ -213,12 +213,13 @@ Implemented autonomously by claude-box. Review before merging to \`${DEFAULT_BRA
     return 0
   fi
 
-  # comment, close, cleanup the work branch (M6)
+  # comment + close. NOTE: do NOT delete the work branch — it is the PR's head, and
+  # deleting it would auto-close the PR. It is cleaned up when the human merges the PR to
+  # the default branch (e.g. GitHub's "automatically delete head branches").
   gh issue comment "$n" --body "Done by claude-box — PR: ${pr_url} (stacked on \`${INTEGRATION}\`; merge the PR to \`${DEFAULT_BRANCH}\` when ready)." >/dev/null 2>&1 || true
   gh issue close "$n" >/dev/null 2>&1 || true
-  git push -q origin --delete "$branch" 2>/dev/null || true
   git checkout -q "$INTEGRATION"
-  log "#$n complete (PR open, integrated, issue closed)"
+  log "#$n complete (PR #${pr_url##*/} open for review, integrated, issue closed)"
   DONE=$((DONE + 1))
 }
 
@@ -240,6 +241,8 @@ while [[ "$WORKED" -lt "$MAX_ISSUES" ]]; do
   work_issue "$next"
 done
 
-[[ "$WORKED" -ge "$MAX_ISSUES" ]] && warn "hit --max-issues=$MAX_ISSUES cap; more may remain"
+if [[ "$WORKED" -ge "$MAX_ISSUES" && -n "$(select_next)" ]]; then
+  warn "hit --max-issues=$MAX_ISSUES cap; more agent:ready issues remain — rerun to continue"
+fi
 log "RUN SUMMARY: attempted=$WORKED  done=$DONE  blocked=$BLOCKED"
 log "Open PRs are stacked on '$INTEGRATION' and awaiting your review/merge to $DEFAULT_BRANCH."

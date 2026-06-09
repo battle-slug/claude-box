@@ -17,7 +17,7 @@ token + a Claude key, injected as Docker secrets).
 | **2** | `claude-box` launcher, clone-on-launch, interactive attach | **✅ done** (launch test passes) |
 | **3** | Plugin parity (build-time seed) | **✅ done** — `compound-engineering` loads deterministically; `ce-*` commands available |
 | **4** | Agent operating model + planning mode | **✅ done** — `claude-box plan` decomposes a goal into `agent:draft` issues |
-| **5** | Autonomous orchestrator loop + per-issue state machine | **⚙️ built** — statically verified; awaiting live end-to-end run (needs `gh_token` + a writable repo) |
+| **5** | Autonomous orchestrator loop + per-issue state machine | **✅ done** — verified live end-to-end (branch → implement → open PR → stack on integration → close issue) |
 | 6 | Hardening, resource tuning, per-repo toolchains | todo |
 | 7 | Docs & institutional learnings | todo |
 

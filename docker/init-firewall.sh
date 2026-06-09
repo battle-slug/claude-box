@@ -133,6 +133,9 @@ if command -v ip6tables >/dev/null 2>&1; then
   ip6tables -P FORWARD DROP 2>/dev/null || true
   ip6tables -A INPUT  -i lo -j ACCEPT 2>/dev/null || true
   ip6tables -A OUTPUT -o lo -j ACCEPT 2>/dev/null || true
+  # REJECT (not just policy DROP) so IPv6 attempts fail FAST and tools fall back to IPv4
+  # immediately instead of hanging — otherwise gh/git can stall on AAAA addresses.
+  ip6tables -A OUTPUT -j REJECT 2>/dev/null || true
 fi
 
 # --- 6. Fail-closed verification ----------------------------------------------------

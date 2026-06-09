@@ -130,7 +130,7 @@ cmd_up() {
       docker logs "$container" 2>&1 | tail -25 | sed 's/^/  | /'
       die "inspect with: docker logs ${container}"
     fi
-    if docker exec -u agent "$container" test -d "/workspace/${repo_name}/.git" 2>/dev/null; then
+    if docker exec -u agent "$container" git -C "/workspace/${repo_name}" rev-parse HEAD >/dev/null 2>&1; then
       dest="/workspace/${repo_name}"; echo; break
     fi
     printf '.'; sleep 1; waited=$((waited + 1))
@@ -187,7 +187,7 @@ cmd_plan() {
 
   local mode="create"; [[ "$dry" == 1 ]] && mode="dry-run"
   if [[ "$mode" == "create" ]]; then
-    docker exec -u agent "$container" sh -c "cd '$workdir' && gh auth status" >/dev/null 2>&1 \
+    docker exec -u agent "$container" zsh -lc "cd '$workdir' && gh auth status" >/dev/null 2>&1 \
       || die "GitHub not authenticated in the sandbox — add secrets/gh_token and re-'up' to create issues, or use --dry-run"
     log "ensuring issue labels (agent:draft / agent:ready / agent:blocked)"
     docker exec -u agent "$container" sh -c "cd '$workdir' && cb-ensure-labels" || true
@@ -209,7 +209,7 @@ cmd_promote() {
   local container; container="$(_resolve_container "$target")"
   local workdir; workdir="$(docker exec -u agent "$container" sh -c 'ls -d /workspace/*/ 2>/dev/null | head -1' | tr -d '\r\n')"
   [[ -n "$workdir" ]] || die "no cloned repo in ${container}:/workspace"
-  docker exec -u agent "$container" sh -c "cd '$workdir' && gh issue edit '$issue' --remove-label agent:draft --add-label agent:ready" \
+  docker exec -u agent "$container" zsh -lc "cd '$workdir' && gh issue edit '$issue' --remove-label agent:draft --add-label agent:ready" \
     && log "promoted #${issue} to agent:ready"
 }
 
@@ -232,7 +232,7 @@ cmd_run() {
   container_running "$container" || die "sandbox '${container}' is not running — 'claude-box up' first"
   local workdir; workdir="$(docker exec -u agent "$container" sh -c 'ls -d /workspace/*/ 2>/dev/null | head -1' | tr -d '\r\n')"
   [[ -n "$workdir" ]] || die "no cloned repo in ${container}:/workspace"
-  docker exec -u agent "$container" sh -c "cd '$workdir' && gh auth status" >/dev/null 2>&1 \
+  docker exec -u agent "$container" zsh -lc "cd '$workdir' && gh auth status" >/dev/null 2>&1 \
     || die "GitHub not authenticated in the sandbox — add secrets/gh_token and re-'up' (the loop creates branches/PRs/issues)"
 
   local env_args=()

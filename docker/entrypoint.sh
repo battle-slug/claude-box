@@ -64,12 +64,16 @@ if [[ "${CLAUDE_BOX_STAGE:-}" == "agent" ]]; then
   fi
 
   if [[ -n "${GH_TOKEN:-}" ]]; then
-    if printf '%s' "${GH_TOKEN}" | gh auth login --with-token 2>/dev/null; then
-      gh auth setup-git >/dev/null 2>&1 || true
-      log "GitHub CLI authenticated for ${USER}"
-    else
-      log "WARNING: gh auth login failed (token invalid?)"
-    fi
+    # Git credentials straight from the token — robust private clone/push, no network call.
+    # (The token is the password; the username is ignored by GitHub.)
+    git config --global credential.helper store
+    printf 'https://x-access-token:%s@github.com\n' "${GH_TOKEN}" >"${HOME}/.git-credentials"
+    chmod 600 "${HOME}/.git-credentials"
+    # gh CLI authenticates from the GH_TOKEN env var — no `gh auth login` network validation
+    # (which is flaky right after the firewall comes up). Persist it for agent shells.
+    printf 'export GH_TOKEN=%q\n' "${GH_TOKEN}" >>"${ENV_FILE}"
+    export GH_TOKEN
+    log "GitHub configured (git credentials + GH_TOKEN for gh CLI)"
   else
     log "WARNING: no GitHub token — git/gh will be unauthenticated"
   fi
@@ -89,12 +93,26 @@ if [[ "${CLAUDE_BOX_STAGE:-}" == "agent" ]]; then
       start_dir="${dest}"
     else
       log "cloning ${repo_url} -> ${dest}"
-      if git clone --no-progress "${repo_url}" "${dest}"; then
-        start_dir="${dest}"
-        log "clone complete"
-      else
-        log "WARNING: clone failed — starting in /workspace"
-      fi
+      # Retry + verify: a brand-new fine-grained token can be briefly un-propagated, making
+      # the first clone return an empty checkout (no HEAD) for a non-empty repo. Re-clone
+      # until we actually have commits, or the remote is confirmed empty.
+      clone_attempt=0
+      while [[ "${clone_attempt}" -lt 5 ]]; do
+        clone_attempt=$((clone_attempt + 1))
+        rm -rf "${dest}"
+        if ! git clone --no-progress "${repo_url}" "${dest}" 2>&1; then
+          log "clone attempt ${clone_attempt} failed; retrying in 3s"; sleep 3; continue
+        fi
+        if git -C "${dest}" rev-parse HEAD >/dev/null 2>&1; then
+          start_dir="${dest}"; log "clone complete ($(git -C "${dest}" rev-parse --short HEAD))"; break
+        fi
+        if [[ -z "$(git -C "${dest}" ls-remote origin 2>/dev/null)" ]]; then
+          start_dir="${dest}"; log "remote is empty — starting in a fresh checkout"; break
+        fi
+        log "clone attempt ${clone_attempt} got an empty checkout despite a non-empty remote; retrying in 3s"
+        sleep 3
+      done
+      [[ "${start_dir}" == "${dest}" ]] || log "WARNING: clone did not succeed — starting in /workspace"
     fi
   fi
 
