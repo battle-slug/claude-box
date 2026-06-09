@@ -30,6 +30,13 @@ ALLOWED_DOMAINS=(
   "raw.githubusercontent.com"
   "objects.githubusercontent.com"
   "codeload.github.com"
+  # Go module proxy + checksum db
+  "proxy.golang.org"
+  "sum.golang.org"
+  # Rust crates (sparse index + crate downloads)
+  "index.crates.io"
+  "static.crates.io"
+  "crates.io"
 )
 # Optional runtime extension: EXTRA_ALLOWED_DOMAINS="host1 host2,host3"
 if [[ -n "${EXTRA_ALLOWED_DOMAINS:-}" ]]; then

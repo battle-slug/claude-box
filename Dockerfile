@@ -40,9 +40,35 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN update-alternatives --set iptables  /usr/sbin/iptables-legacy \
  && update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
 
+# --- language toolchains: Go + Rust ------------------------------------------------
+# Baked in at build time (the sandboxed agent can't self-install: non-root, read-only
+# rootfs, locked-down egress). Dependency fetches at runtime go through the firewall
+# allowlist (proxy.golang.org/sum.golang.org, static/index.crates.io).
+# Build-time C toolchain for cgo / native crates.
+# hadolint ignore=DL3008
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential pkg-config libssl-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+ARG GO_VERSION=1.23.4
+RUN arch="$(dpkg --print-architecture)" \
+ && curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" -o /tmp/go.tgz \
+ && tar -C /usr/local -xzf /tmp/go.tgz \
+ && rm /tmp/go.tgz \
+ && /usr/local/go/bin/go version
+
+# Rust via rustup into a shared system location (binaries read-only at runtime; the
+# writable CARGO_HOME is set to the agent's home in the runtime ENV below).
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+# hadolint ignore=DL4006
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+      | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable \
+ && chmod -R a+rX /usr/local/rustup /usr/local/cargo \
+ && /usr/local/cargo/bin/rustc --version
+
 # --- non-root user with a NARROW passwordless sudo grant for ONLY the firewall ----
 RUN useradd --create-home --shell /usr/bin/zsh "${USERNAME}" \
- && mkdir -p "/home/${USERNAME}/.claude" /workspace /opt/claude-seed \
+ && mkdir -p "/home/${USERNAME}/.claude" "/home/${USERNAME}/.tmp" /workspace /opt/claude-seed \
  && chown -R "${USERNAME}:${USERNAME}" "/home/${USERNAME}" /workspace
 
 COPY docker/init-firewall.sh /usr/local/bin/init-firewall.sh
@@ -79,7 +105,15 @@ ENV CLAUDE_CONFIG_DIR=/home/${USERNAME}/.claude \
     CLAUDE_CODE_PLUGIN_SEED_DIR=/opt/claude-seed \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     DISABLE_AUTOUPDATER=1 \
-    AGENT_USER=${USERNAME}
+    AGENT_USER=${USERNAME} \
+    GOPATH=/home/${USERNAME}/go \
+    GOTOOLCHAIN=local \
+    CARGO_HOME=/home/${USERNAME}/.cargo \
+    TMPDIR=/home/${USERNAME}/.tmp \
+    GOTMPDIR=/home/${USERNAME}/.tmp
+# Toolchain bins on PATH. RUSTUP_HOME stays /usr/local/rustup (read-only, set above);
+# CARGO_HOME is the agent's writable home so cargo can cache crates under --read-only.
+ENV PATH=/usr/local/go/bin:/usr/local/cargo/bin:/home/${USERNAME}/go/bin:/home/${USERNAME}/.cargo/bin:$PATH
 
 # Entrypoint runs as root (the container is granted only NET_ADMIN+NET_RAW on top of
 # --cap-drop=ALL), applies the firewall, then drops to ${USERNAME} via gosu. Root as the

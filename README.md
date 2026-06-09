@@ -33,6 +33,17 @@ in both interactive and headless (`claude -p`) sessions, so the `ce-*` commands
 > plugin loads reliably, so the build seeds only `compound-engineering`. To add more later,
 > see `docker/seed-plugins.sh` and `agent/settings.json`.
 
+## Language toolchains
+
+Baked into the image (the sandboxed agent can't self-install — non-root, read-only rootfs,
+locked-down egress): **Node 20 + npm**, **Go 1.23**, **Rust (stable)**, a C toolchain
+(`build-essential`), `make`, `git`, `gh`, `python3` (interpreter only — no `pip`). Dependency
+fetches go through the firewall allowlist (npm, PyPI, `proxy.golang.org`/`sum.golang.org`,
+`crates.io`). So `npm`/`go`/`cargo` can install deps, build, **and run the test suite**
+(`go test`, `cargo test`) inside the sandbox — what CE needs to confirm tests pass before
+committing. To add another language, add its toolchain to the `Dockerfile` and its registry
+to `docker/init-firewall.sh` (`ALLOWED_DOMAINS`).
+
 ## Use it (interactive)
 
 Once a Claude credential is in `secrets/` (see `secrets/README.md`):
