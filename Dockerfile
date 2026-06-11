@@ -9,7 +9,7 @@
 
 FROM node:20-bookworm
 
-ARG CLAUDE_CODE_VERSION=2.1.167
+ARG CLAUDE_CODE_VERSION=2.1.173
 ARG USERNAME=agent
 ARG TZ=UTC
 ENV TZ=$TZ
@@ -78,8 +78,10 @@ RUN chmod 0755 /usr/local/bin/init-firewall.sh /usr/local/bin/entrypoint.sh \
         > "/etc/sudoers.d/${USERNAME}-firewall" \
  && chmod 0440 "/etc/sudoers.d/${USERNAME}-firewall"
 
-# --- Claude Code (pinned; do NOT float to latest — --bare may become the -p
-#     default in a future release and would silently break plugin/OAuth flows) -----
+# --- Claude Code -------------------------------------------------------------------
+# Pinned to a known-good version for reproducibility. Bump CLAUDE_CODE_VERSION (or build
+# with `claude-box build --latest`, which resolves the newest from npm) to update — but
+# re-run the gates after, since a new release could change plugin/`-p`/OAuth behavior.
 ENV NPM_CONFIG_PREFIX=/usr/local/share/npm-global
 ENV PATH=/usr/local/share/npm-global/bin:$PATH
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"

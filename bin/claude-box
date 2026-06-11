@@ -30,8 +30,10 @@ usage() {
 claude-box — hardened autonomous Claude Code sandbox
 
 Usage:
-  claude-box build [--no-cache]               Build the image ($IMAGE)
-  claude-box up <repo> [--name N] [--build]   Launch a sandbox; clone <repo> fresh
+  claude-box build [--no-cache] [--latest]    Build the image ($IMAGE)
+                                              (--latest: install the newest Claude Code)
+  claude-box up <repo> [--name N] [--build] [--latest]
+                                              Launch a sandbox; clone <repo> fresh
   claude-box attach <repo|name>               Attach to the interactive tmux session
   claude-box shell <repo|name>                Open a one-off agent shell
   claude-box plan <repo|name> "<goal>" [--dry-run]
@@ -66,21 +68,35 @@ key_for() {
 
 cmd_build() {
   require_docker
-  local args=()
-  [[ "${1:-}" == "--no-cache" ]] && args+=(--no-cache)
+  local args=() latest=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --no-cache) args+=(--no-cache); shift ;;
+      --latest)   latest=1; shift ;;
+      *)          die "unknown build flag: $1" ;;
+    esac
+  done
+  if [[ "$latest" == 1 ]]; then
+    command -v npm >/dev/null || die "--latest needs npm on the host to resolve the version"
+    local v; v="$(npm view @anthropic-ai/claude-code version 2>/dev/null)"
+    [[ -n "$v" ]] || die "could not resolve the latest Claude Code version from npm"
+    log "pinning this build to latest Claude Code: $v"
+    args+=(--build-arg "CLAUDE_CODE_VERSION=$v")
+  fi
   log "building $IMAGE from ${PROJECT_ROOT}"
   docker build ${args[@]+"${args[@]}"} -t "$IMAGE" "$PROJECT_ROOT"
 }
 
 cmd_up() {
   require_docker
-  local repo="" name="" do_build=0
+  local repo="" name="" do_build=0 latest=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --name)  name="${2:-}"; shift 2 ;;
-      --build) do_build=1; shift ;;
-      -*)      die "unknown flag: $1" ;;
-      *)       repo="$1"; shift ;;
+      --name)   name="${2:-}"; shift 2 ;;
+      --build)  do_build=1; shift ;;
+      --latest) latest=1; shift ;;
+      -*)       die "unknown flag: $1" ;;
+      *)        repo="$1"; shift ;;
     esac
   done
   [[ -n "$repo" ]] || { usage; die "up: missing <repo>"; }
@@ -95,7 +111,8 @@ cmd_up() {
   home_vol="claude-box-${key}-home"
 
   container_exists "$container" && die "sandbox '${container}' already exists — 'claude-box down ${key}' first, or attach"
-  { image_exists && [[ "$do_build" == 0 ]]; } || cmd_build
+  if [[ "$latest" == 1 ]]; then cmd_build --latest
+  elif ! image_exists || [[ "$do_build" == 1 ]]; then cmd_build; fi
   docker volume create "$home_vol" >/dev/null
 
   local run_args=(
