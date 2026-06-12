@@ -21,6 +21,7 @@ work queue, and saves work only by pushing branches and opening PRs — which **
 - [Prerequisites](#prerequisites)
 - [Getting started](#getting-started) (credentials, GitHub token, build)
 - [Workflow A — interactive (compound-engineering)](#workflow-a--interactive-compound-engineering)
+  - [Working with tmux](#working-with-tmux) · [Running more sessions](#running-more-sessions--which-kind-do-you-need)
 - [Workflow B — autonomous (issue queue)](#workflow-b--autonomous-issue-queue)
 - [Command reference](#command-reference)
 - [How it works](#how-it-works)
@@ -98,21 +99,71 @@ Drive Claude yourself inside the sandbox, using the `compound-engineering` plugi
 
 ```bash
 bin/claude-box up you/your-repo        # hardened sandbox, fresh clone of the repo
-bin/claude-box attach you/your-repo    # interactive Claude in a persistent tmux session
+bin/claude-box attach you/your-repo    # tmux session with a shell, already in the repo
 ```
 
-Inside, you're already in the cloned repo with the `ce-*` commands available. A typical flow:
+`attach` lands you in a **shell** inside the cloned repo (not directly in Claude) — so you
+can use `git`, run tests, or pick launch flags. Start Claude from there:
 
-1. `/ce-ideate` or `/ce-brainstorm` — explore the idea
-2. `/ce-plan` — turn it into a plan (and optionally **create GitHub issues**)
-3. `/ce-work` — implement; it runs the repo's tests (`go test`, `cargo test`, `npm test`)
+```bash
+claude --dangerously-skip-permissions    # no permission prompts — the sandbox is the boundary
+```
+
+(Plain `claude` works too, but will ask for confirmation on most actions; inside the sandbox
+those prompts add nothing — the container/firewall/token already bound the blast radius.)
+
+Plugin commands are **namespaced**: type `/compound` to filter to them
+(`compound-engineering:ce-ideate`, `…:ce-plan`, `…:ce-work`, …). A typical flow:
+
+1. `…:ce-ideate` or `…:ce-brainstorm` — explore the idea
+2. `…:ce-plan` — turn it into a plan (and optionally **create GitHub issues**)
+3. `…:ce-work` — implement; it runs the repo's tests (`go test`, `cargo test`, `npm test`)
    and commits once they pass
 
-- Detach with **`Ctrl-b d`** — the session keeps running; `attach` again anytime.
-- The agent can install deps, build, run, and **test** in-sandbox (see
-  [toolchains](#language-toolchains)).
+The agent can install deps, build, run, and **test** in-sandbox (see
+[toolchains](#language-toolchains)).
 
-> First time: type `/` and confirm the `ce-` commands appear. If not, detach and re-attach.
+> **First session in a fresh container:** if `/compound` shows nothing, `/exit` Claude and
+> relaunch it — the very first session can race plugin registration (upstream quirk);
+> `/plugin → Installed` will show `compound-engineering · enabled` either way.
+
+### Working with tmux
+
+`attach` connects you to a persistent **tmux** session named `box` inside the container.
+The five things to know:
+
+| You want to… | Do |
+|---|---|
+| **Step away, keep everything running** | **`Ctrl-b` then `d`** (detach). Claude keeps working; `attach` again anytime — even from a different terminal. |
+| Open a **second window** in the same session | `Ctrl-b c` (new), `Ctrl-b n`/`p` (cycle), `Ctrl-b 0–9` (jump) — e.g. watch `git log` or run tests beside a working Claude. |
+| Quit Claude but stay in the box | `/exit` (or `Ctrl-C` twice) → you're back at the shell. |
+| Leave entirely | Detach (`Ctrl-b d`) — **don't** type `exit` in the last shell: that ends the tmux session (see below). The container keeps running either way. |
+| Shut the sandbox down | `bin/claude-box down <repo>` from the host (add `--purge` to wipe the `~/.claude` volume too). **Push anything you want to keep first** — the repo clone is discarded. |
+
+**If `attach` says `no sessions`:** the last shell in the session was `exit`-ed, which ends
+the tmux session (the container and your `/workspace` files are untouched). Recreate it:
+
+```bash
+docker exec -it -u agent claude-box-<owner>-<repo> \
+  tmux new-session -A -s box -c /workspace/<repo>
+```
+
+(`-A` = attach-or-create. Nothing is lost — same clone, same `~/.claude`.)
+
+### Running more sessions — which kind do you need?
+
+| Situation | What to use | Why |
+|---|---|---|
+| Another **pane/shell on the same work** (watch logs, run `git`/tests beside Claude) | tmux window: `Ctrl-b c`, or `bin/claude-box shell <repo>` from another terminal | Same container, same clone. Don't run two *Claudes* editing the same working tree — they'll fight over files and the git index. |
+| A **second Claude working in parallel** on the same repo | Second container: `bin/claude-box up <repo> --name work2` → `attach work2` | Fully isolated: own fresh clone, own `~/.claude` volume, own resource limits. The two meet only via git push/PRs. Tear down with `down work2 --purge`. |
+| A **different repo** | Just `up`/`attach` the other repo | One container per repo is the design; names never collide. |
+
+Multi-container notes:
+- **Host resources add up** — each box gets its own limits (default 6 GB / 3 CPUs). Stack
+  several with smaller budgets: `CLAUDE_BOX_MEM=4g CLAUDE_BOX_CPUS=2 bin/claude-box up ...`.
+- **Autonomous runs** (`claude-box run`) on the same repo from two containers are serialized
+  by the repo lease — the second fails fast instead of duplicating PRs. Interactive
+  sessions are unaffected by the lease.
 
 ---
 
@@ -264,7 +315,9 @@ in `docker/init-firewall.sh` and rebuild.
 |---|---|
 | `GitHub not authenticated in the sandbox` | Add `secrets/gh_token` and re-`up`. The token must cover this repo with Issues/Contents/PR write. |
 | Clone is empty / on `master` right after `up` | A brand-new fine-grained token can be briefly un-propagated; the entrypoint retries automatically — wait a few seconds and re-check `status`, or re-`up`. |
-| `ce-*` commands don't appear in interactive mode | Detach (`Ctrl-b d`) and `attach` again — the single-plugin load is deterministic. |
+| Plugin commands don't appear (`/compound` finds nothing) | `/exit` Claude and relaunch it — the first session in a fresh container can race plugin registration. `/plugin → Installed` should show `compound-engineering · enabled` regardless. |
+| `attach` says `no sessions` | The last shell was `exit`-ed, ending the tmux session (container/files untouched). Recreate: `docker exec -it -u agent claude-box-<owner>-<repo> tmux new-session -A -s box -c /workspace/<repo>`. Prefer detaching with `Ctrl-b d`. |
+| Claude asks for permission confirmations in the box | Launch it with `claude --dangerously-skip-permissions` — the flag is per-invocation; the sandbox is the safety boundary, so prompts add nothing inside it. |
 | A test fails with `permission denied` running a built binary | Build/run inside `/workspace` (not `/tmp`, which is `noexec`). The Go/Rust toolchains already redirect their temp; custom tooling should too. |
 | `another run holds the lease (agent/lock)` | A prior `run` didn't release it; if stale, `bin/claude-box run <repo> --force-lease`. |
 | A registry/host is blocked | Add it to `ALLOWED_DOMAINS` in `docker/init-firewall.sh` and rebuild. |
