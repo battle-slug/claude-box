@@ -103,14 +103,16 @@ bin/claude-box attach you/your-repo    # tmux session with a shell, already in t
 ```
 
 `attach` lands you in a **shell** inside the cloned repo (not directly in Claude) — so you
-can use `git`, run tests, or pick launch flags. Start Claude from there:
+can use `git`, run tests, etc. Start Claude from there:
 
 ```bash
-claude --dangerously-skip-permissions    # no permission prompts — the sandbox is the boundary
+claude
 ```
 
-(Plain `claude` works too, but will ask for confirmation on most actions; inside the sandbox
-those prompts add nothing — the container/firewall/token already bound the blast radius.)
+The box runs **unrestricted by default** — `bypassPermissions` is baked into the sandbox's
+settings, so Claude (and any subagents it spawns) won't stop to ask for confirmation. The
+container/firewall/scoped-token are the boundary, so the prompts add nothing inside. (A
+`claude` shell alias also passes `--dangerously-skip-permissions` as a backstop.)
 
 Plugin commands are **namespaced**: type `/compound` to filter to them
 (`compound-engineering:ce-ideate`, `…:ce-plan`, `…:ce-work`, …). A typical flow:
@@ -289,10 +291,25 @@ Override via environment variables:
 | `CLAUDE_BOX_SECRETS` | `./secrets` | Folder holding `oauth_token`/`anthropic_key`/`gh_token` |
 | `CLAUDE_BOX_IMAGE` | `claude-box:latest` | Image tag |
 | `CLAUDE_BOX_MEM` / `CLAUDE_BOX_CPUS` / `CLAUDE_BOX_PIDS` | `6g` / `3` / `512` | Container resource limits |
+| `CLAUDE_BOX_MODEL` | *(unset)* | Pin a default model, e.g. `claude-fable-5`. Unset = the credential's own default (Sonnet for the setup-token). Only set it to a model your box credential actually grants (see Models below). `/model` still overrides per session. |
 | `CB_MAX_ISSUES` / `CB_MAX_TURNS` / `CB_TEST_CMD` / `CB_MAX_BUDGET_USD` | — | Orchestrator defaults (also CLI flags on `run`) |
 
 To allow an additional egress host (e.g. a test dependency), add it to `ALLOWED_DOMAINS`
 in `docker/init-firewall.sh` and rebuild.
+
+### Models
+
+Which models the box can use depends on its **credential**, not on Claude Code:
+
+- **`secrets/oauth_token`** (`claude setup-token`) — the programmatic/Agent-SDK path;
+  defaults to **Sonnet** and may **not** include the newest models (e.g. `claude-fable-5`).
+- **Interactive login** (`/login` inside the box, browser flow) — uses your full plan
+  (e.g. Claude Max), which **does** include the newest models.
+- **`secrets/anthropic_key`** (Console API key) — full model access, API billing.
+
+So if `CLAUDE_BOX_MODEL=claude-fable-5` errors with *"may not have access"*, your box is on
+the setup-token; either log in interactively in that box, or supply an API key. Leave
+`CLAUDE_BOX_MODEL` unset to always use whatever the active credential grants.
 
 ---
 
@@ -317,7 +334,8 @@ in `docker/init-firewall.sh` and rebuild.
 | Clone is empty / on `master` right after `up` | A brand-new fine-grained token can be briefly un-propagated; the entrypoint retries automatically — wait a few seconds and re-check `status`, or re-`up`. |
 | Plugin commands don't appear (`/compound` finds nothing) | `/exit` Claude and relaunch it — the first session in a fresh container can race plugin registration. `/plugin → Installed` should show `compound-engineering · enabled` regardless. |
 | `attach` says `no sessions` | The last shell was `exit`-ed, ending the tmux session (container/files untouched). Recreate: `docker exec -it -u agent claude-box-<owner>-<repo> tmux new-session -A -s box -c /workspace/<repo>`. Prefer detaching with `Ctrl-b d`. |
-| Claude asks for permission confirmations in the box | Launch it with `claude --dangerously-skip-permissions` — the flag is per-invocation; the sandbox is the safety boundary, so prompts add nothing inside it. |
+| Claude asks for permission confirmations in the box | Shouldn't happen — `bypassPermissions` is the baked-in default (incl. subagents). If you see prompts, you're on an **old container**: re-`up` it to pick up the current image. Avoid relying on the shift+tab *toggle* — it doesn't propagate to subagents; the default/flag does. |
+| `CLAUDE_BOX_MODEL=claude-fable-5` → *"may not have access"* | Your box credential (the `setup-token`) doesn't grant that model. Log in interactively (`/login`) in the box, or use an API key (`secrets/anthropic_key`); or leave `CLAUDE_BOX_MODEL` unset. See [Models](#models). |
 | A test fails with `permission denied` running a built binary | Build/run inside `/workspace` (not `/tmp`, which is `noexec`). The Go/Rust toolchains already redirect their temp; custom tooling should too. |
 | `another run holds the lease (agent/lock)` | A prior `run` didn't release it; if stale, `bin/claude-box run <repo> --force-lease`. |
 | A registry/host is blocked | Add it to `ALLOWED_DOMAINS` in `docker/init-firewall.sh` and rebuild. |

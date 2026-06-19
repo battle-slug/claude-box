@@ -56,11 +56,26 @@ if [[ "${CLAUDE_BOX_STAGE:-}" == "agent" ]]; then
     log "WARNING: no Claude credential (OAuth token or API key) — claude will not authenticate"
   fi
 
-  # Source creds in every agent shell (.zshenv is read by login + non-login zsh).
+  # Default model (configurable via CLAUDE_BOX_MODEL at `up`). Applies to interactive
+  # sessions, the orchestrator, and subagents; /model can still override per session.
+  if [[ -n "${CLAUDE_BOX_MODEL:-}" ]]; then
+    printf 'export ANTHROPIC_MODEL=%q\n' "${CLAUDE_BOX_MODEL}" >>"${ENV_FILE}"
+    log "default model: ${CLAUDE_BOX_MODEL}"
+  fi
+
+  # Source creds/env in every agent shell (.zshenv is read by login + non-login zsh).
   ZSHENV="${HOME}/.zshenv"
   if ! grep -q '.claude-box.env' "${ZSHENV}" 2>/dev/null; then
     # shellcheck disable=SC2016
     printf '%s\n' '[ -f "$HOME/.claude-box.env" ] && source "$HOME/.claude-box.env"' >>"${ZSHENV}"
+  fi
+
+  # Interactive convenience: typing `claude` always runs unrestricted. The FLAG (unlike the
+  # shift+tab toggle) propagates to subagents, so spawned tasks don't re-prompt. Lives in
+  # .zshrc (interactive shells only), so it never affects the orchestrator's `zsh -lc`.
+  ZSHRC="${HOME}/.zshrc"
+  if ! grep -q 'dangerously-skip-permissions' "${ZSHRC}" 2>/dev/null; then
+    printf "%s\n" "alias claude='claude --dangerously-skip-permissions'" >>"${ZSHRC}"
   fi
 
   if [[ -n "${GH_TOKEN:-}" ]]; then
