@@ -31,7 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update && apt-get install -y --no-install-recommends \
         iptables ipset iproute2 dnsutils aggregate \
-        jq git gh sudo gosu tmux zsh less procps \
+        jq git gh gosu tmux zsh less procps \
  && rm -rf /var/lib/apt/lists/*
 
 # On arm64/Debian the default iptables backend is nft; Anthropic's firewall tooling
@@ -66,17 +66,14 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
  && chmod -R a+rX /usr/local/rustup /usr/local/cargo \
  && /usr/local/cargo/bin/rustc --version
 
-# --- non-root user with a NARROW passwordless sudo grant for ONLY the firewall ----
+# --- non-root user (no sudo: the root stage of the entrypoint applies the firewall) ---
 RUN useradd --create-home --shell /usr/bin/zsh "${USERNAME}" \
  && mkdir -p "/home/${USERNAME}/.claude" "/home/${USERNAME}/.tmp" /workspace /opt/claude-seed \
  && chown -R "${USERNAME}:${USERNAME}" "/home/${USERNAME}" /workspace
 
 COPY docker/init-firewall.sh /usr/local/bin/init-firewall.sh
 COPY docker/entrypoint.sh    /usr/local/bin/entrypoint.sh
-RUN chmod 0755 /usr/local/bin/init-firewall.sh /usr/local/bin/entrypoint.sh \
- && echo "${USERNAME} ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh" \
-        > "/etc/sudoers.d/${USERNAME}-firewall" \
- && chmod 0440 "/etc/sudoers.d/${USERNAME}-firewall"
+RUN chmod 0755 /usr/local/bin/init-firewall.sh /usr/local/bin/entrypoint.sh
 
 # --- Claude Code -------------------------------------------------------------------
 # Pinned to a known-good version for reproducibility. Bump CLAUDE_CODE_VERSION (or build
@@ -115,7 +112,10 @@ ENV CLAUDE_CONFIG_DIR=/home/${USERNAME}/.claude \
     GOTMPDIR=/home/${USERNAME}/.tmp
 # Toolchain bins on PATH. RUSTUP_HOME stays /usr/local/rustup (read-only, set above);
 # CARGO_HOME is the agent's writable home so cargo can cache crates under --read-only.
-ENV PATH=/usr/local/go/bin:/usr/local/cargo/bin:/home/${USERNAME}/go/bin:/home/${USERNAME}/.cargo/bin:$PATH
+# The agent-writable bins (`go install` / `cargo install` targets on the home volume) go
+# LAST so they can never shadow a system binary; the entrypoint's root stage ignores
+# this PATH entirely.
+ENV PATH=/usr/local/go/bin:/usr/local/cargo/bin:$PATH:/home/${USERNAME}/go/bin:/home/${USERNAME}/.cargo/bin
 
 # Entrypoint runs as root (the container is granted only NET_ADMIN+NET_RAW on top of
 # --cap-drop=ALL), applies the firewall, then drops to ${USERNAME} via gosu. Root as the

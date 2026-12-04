@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 #
 # init-firewall.sh — default-deny egress allowlist for the claude-box sandbox.
 #

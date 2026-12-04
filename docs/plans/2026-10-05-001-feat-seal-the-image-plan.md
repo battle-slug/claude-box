@@ -9,6 +9,11 @@ origin: docs/brainstorms/2026-10-05-seal-the-image-requirements.md
 
 # feat: Seal the image
 
+> **Update 2026-12-04:** slice S1 shipped ahead of this plan. The entrypoint's root stage
+> now runs on a fixed system `PATH` under `#!/bin/bash`, the agent-writable `~/go/bin` and
+> `~/.cargo/bin` sit last in the image `PATH`, and `sudo` and its grant are gone. Line
+> references below predate that change.
+
 ## Enhancement Summary
 
 **Deepened on:** 2026-10-05 · **Sections enhanced:** all (25 edited ranges, 26 Research Insights blocks; 555 → about 1,900 lines)

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 #
 # entrypoint.sh — two-stage. PID 1 starts as ROOT, applies the firewall and reads the
 # mounted secrets, then re-execs itself via gosu as the unprivileged 'agent'. The agent
@@ -13,6 +13,15 @@
 # --security-opt=no-new-privileges it cannot regain them.  (Plan: Component 3; resolves
 # the NET_ADMIN/cap-ordering deferred question empirically.)
 set -euo pipefail
+
+# Root never resolves a command through the image PATH: it ends with agent-writable dirs
+# (~/go/bin, ~/.cargo/bin on the persistent home volume), where an earlier session could
+# plant a binary named like one this stage runs. The agent's PATH is handed back only
+# when gosu execs the agent stage.
+if (( EUID == 0 )); then
+  AGENT_PATH="${PATH}"
+  export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+fi
 
 AGENT_USER="${AGENT_USER:-agent}"
 log() { printf '[entrypoint] %s\n' "$*"; }
@@ -218,4 +227,4 @@ fi
 
 export CLAUDE_BOX_STAGE="agent"
 log "dropping to ${AGENT_USER}"
-exec gosu "${AGENT_USER}" "$0" "$@"
+PATH="${AGENT_PATH:-${PATH}}" exec /usr/sbin/gosu "${AGENT_USER}" "$0" "$@"
