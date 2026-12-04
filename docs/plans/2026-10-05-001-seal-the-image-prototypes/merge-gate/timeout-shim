@@ -1,0 +1,7 @@
+#!/bin/bash
+# host stand-in for coreutils timeout: timeout [-k N] SECS CMD...
+[[ "$1" == -k ]] && shift 2
+secs=$1; shift
+perl -e 'alarm shift; exec @ARGV' "$secs" "$@"; rc=$?
+(( rc == 142 )) && exit 124
+exit $rc

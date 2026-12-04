@@ -1,0 +1,7 @@
+#!/bin/bash
+echo "claude $*" | cut -c1-80 >> "$CB_SIM_LOG"
+case "${CB_SIM_CLAUDE:-ok}" in
+  ok)      n=$(git rev-parse --abbrev-ref HEAD | sed 's#.*/issue-##'); echo "work $n" >> "file-$n.txt"; git add -A; git -c user.name=agent -c user.email=a@b commit -qm "feat: issue $n"; echo "done" ;;
+  nocommit) echo "I could not do it" ;;
+  limit)   echo "You've hit your session limit · resets 3:45pm"; exit 1 ;;
+esac

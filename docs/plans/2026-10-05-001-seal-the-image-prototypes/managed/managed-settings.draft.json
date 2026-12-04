@@ -1,0 +1,68 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "deny": [
+      "Edit(~/.claude/settings.json)",
+      "Edit(~/.claude/settings.local.json)",
+      "Edit(~/.claude.json)",
+      "Edit(~/.claude/.claude.json)",
+      "Edit(~/.claude/CLAUDE.md)",
+      "Edit(~/.claude/hooks/**)",
+      "Edit(~/.claude/commands/**)",
+      "Edit(~/.claude/agents/**)",
+      "Edit(~/.claude/skills/**)",
+      "Edit(~/.claude/rules/**)",
+      "Edit(~/.claude/plugins/**)",
+      "Edit(~/.zshenv)",
+      "Edit(~/.zprofile)",
+      "Edit(~/.zshrc)",
+      "Edit(~/.zlogin)",
+      "Edit(~/.profile)",
+      "Edit(~/.bashrc)",
+      "Edit(~/.bash_profile)",
+      "Edit(~/.bash_login)",
+      "Edit(~/.gitconfig)",
+      "Edit(~/.config/git/**)",
+      "Edit(~/.tmux.conf)",
+      "Edit(~/.config/tmux/**)",
+      "Edit(~/.npmrc)",
+      "Edit(~/.claude-box.env)",
+      "Edit(~/.claude/.credentials.json)",
+      "Edit(~/.git-credentials)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.git-credentials)",
+      "Edit(//workspace/**/.git/hooks/**)",
+      "Edit(//workspace/**/.git/config)"
+    ],
+    "ask": [
+      "Bash(gh pr merge *)",
+      "Bash(gh issue edit * --add-label agent:ready*)",
+      "Bash(gh issue edit * --add-label *agent:ready*)"
+    ]
+  },
+  "skipDangerousModePermissionPrompt": true,
+  "allowManagedHooksOnly": true,
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [],
+  "strictKnownMarketplaces": [
+    { "source": "github", "repo": "EveryInc/compound-engineering-plugin" }
+  ],
+  "disableSideloadFlags": true,
+  "enabledPlugins": {
+    "compound-engineering@compound-engineering-plugin": true
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/claude-box/hooks/merge-gate.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+#!/bin/bash
+# stateful fake gh: state in $CB_SIM_STATE (json), call log in $CB_SIM_LOG
+ST="$CB_SIM_STATE"; echo "gh $*" >> "$CB_SIM_LOG"
+[[ -n "${CB_SIM_GH_FAIL:-}" && "$*" == *"$CB_SIM_GH_FAIL"* ]] && { echo "HTTP 401: Bad credentials" >&2; exit 1; }
+upd() { jq "$@" "$ST" > "$ST.tmp" && mv "$ST.tmp" "$ST"; }
+getopt_val() { local k="$1"; shift; while [[ $# -gt 0 ]]; do [[ "$1" == "$k" ]] && { echo "$2"; return; }; shift; done; }
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "repo view") f="$(getopt_val --json "$@")"; if [[ "$f" == nameWithOwner ]]; then echo "o/r"; else echo "main"; fi ;;
+  "issue list") lbl="$(getopt_val --label "$@")"; jq -r --arg l "$lbl" '.issues | to_entries[] | select(.value.state=="OPEN" and (.value.labels|index($l))) | .key' "$ST" ;;
+  "issue view") n="$3"; f="$(getopt_val --json "$@")"
+     case "$f" in labels) jq -r --arg n "$n" '.issues[$n].labels[]' "$ST" ;; *) jq -r --arg n "$n" --arg f "$f" '.issues[$n][$f]' "$ST" ;; esac ;;
+  "issue edit") n="$3"; shift 3
+     while [[ $# -gt 0 ]]; do case "$1" in
+       --remove-label) upd --arg n "$n" --arg l "$2" '.issues[$n].labels -= [$l]'; shift 2 ;;
+       --add-label)    upd --arg n "$n" --arg l "$2" '.issues[$n].labels = ((.issues[$n].labels + [$l])|unique)'; shift 2 ;;
+       *) shift ;; esac; done ;;
+  "issue comment") n="$3"; b="$(getopt_val --body "$@")"; upd --arg n "$n" --arg b "$b" '.issues[$n].comments += [$b]' ;;
+  "issue close") upd --arg n "$3" '.issues[$n].state="CLOSED"' ;;
+  "pr create") h="$(getopt_val --head "$@")"; b="$(getopt_val --base "$@")"
+     if jq -e --arg h "$h" '.prs[] | select(.head==$h and .state=="OPEN")' "$ST" >/dev/null; then echo "a pull request for branch \"$h\" already exists" >&2; exit 1; fi
+     num=$(jq '.prs|length+100' "$ST"); upd --arg h "$h" --arg b "$b" --argjson num "$num" '.prs += [{number:$num, head:$h, base:$b, state:"OPEN", url:("https://github.com/o/r/pull/"+($num|tostring))}]'
+     echo "https://github.com/o/r/pull/$num" ;;
+  "pr list") h="$(getopt_val --head "$@")"; jq -r --arg h "$h" '[.prs[]|select(.head==$h and .state=="OPEN")][0].url' "$ST" ;;
+  "label create") exit 0 ;;
+  *) echo "fake gh: unhandled: $*" >&2; exit 64 ;;
+esac

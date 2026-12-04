@@ -1,0 +1,20 @@
+# /etc/gitconfig — static git policy baked into the image (system scope, root:root 0644).
+# Read by every git in the box unless GIT_CONFIG_NOSYSTEM is set — never set it.
+# Identity is NOT here (it comes from GIT_AUTHOR_*/GIT_COMMITTER_* and the generated
+# GIT_CONFIG_GLOBAL file); credential policy IS here so the generated global file can stay
+# free of credential keys (an empty `credential.helper =` in the global file would reset
+# this entry — verified, git 2.47).
+[init]
+	defaultBranch = main
+[credential "https://github.com"]
+	helper = /usr/local/bin/cb-git-credential
+[credential]
+	useHttpPath = false
+[core]
+	askPass =
+	# ~/.config/git/{ignore,attributes} are read even with GIT_CONFIG_GLOBAL set; point
+	# both at /dev/null so an in-uptime ~/.config/git/ is inert for the next shell too.
+	excludesFile = /dev/null
+	attributesFile = /dev/null
+[protocol "ext"]
+	allow = never

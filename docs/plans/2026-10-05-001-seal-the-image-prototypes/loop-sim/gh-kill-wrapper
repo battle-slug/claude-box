@@ -1,0 +1,8 @@
+#!/bin/bash
+case "$1 $2" in "issue edit"|"issue comment"|"issue close"|"pr create")
+  if [[ -n "${CB_SIM_KILL_AT:-}" ]]; then
+    n=$(( $(cat "$CB_SIM_COUNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$CB_SIM_COUNT"
+    if [[ "$n" -eq "$CB_SIM_KILL_AT" ]]; then "$CB_SIM_REALGH" "$@"; rc=$?; echo "KILL after mutation #$n: gh $1 $2 $3" >> "$CB_SIM_LOG"; kill -9 "$(cat "$CB_SIM_PIDFILE")" 2>/dev/null; exit $rc; fi
+  fi ;;
+esac
+exec "$CB_SIM_REALGH" "$@"

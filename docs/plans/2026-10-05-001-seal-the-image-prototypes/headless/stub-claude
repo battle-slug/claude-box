@@ -1,0 +1,6 @@
+#!/bin/bash
+# stub: echo args to stderr, emit a stream, exit 1 (as claude does on is_error)
+echo "stub-args: $*" >&2
+read -r -t 1 _ || true   # mimic stdin wait
+cat "$STUB_STREAM"
+exit 1
