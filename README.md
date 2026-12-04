@@ -2,13 +2,14 @@
 
 A hardened Docker sandbox for running **Claude Code fully autonomously**
 (`--dangerously-skip-permissions`, subagents, plugins) on macOS / Docker Desktop — giving
-Claude freedom *inside* a hard boundary it can't cross:
+Claude freedom *inside* a hardened boundary (see [known limits](#known-limits)):
 
 - **Container** — non-root, read-only root filesystem, all Linux capabilities dropped, no
-  Docker socket, CPU/memory/PID limits. Claude can't touch your Mac or escape.
-- **Network** — default-deny egress allowlist; the agent can only reach Anthropic, GitHub,
-  and package registries (npm / PyPI / Go proxy / crates.io). No exfiltration, no
-  supply-chain reach beyond those.
+  Docker socket, CPU/memory/PID limits. Claude works on a fresh clone, never on your host
+  files; the outer boundary is Docker Desktop's Linux VM.
+- **Network** — default-deny egress allowlist for Anthropic, GitHub, and package registries
+  (npm / PyPI / Go proxy / crates.io). It filters by IP address, and those registries sit
+  on shared CDN addresses, so it narrows egress but is **not** an exfiltration barrier.
 - **Credentials** — one Claude key + one GitHub token scoped to *your* repos, injected as
   runtime secrets (never baked into the image).
 
@@ -62,6 +63,11 @@ printf '%s' 'sk-ant-...'     > secrets/anthropic_key
 chmod 600 secrets/*
 ```
 
+**Or log in interactively** (uses your subscription plan): create an *empty*
+`secrets/oauth_token` (`: > secrets/oauth_token`) and run `/login` once inside each box.
+Keep the file empty — an injected token overrides `/login`. The login persists in that
+box's `~/.claude` volume.
+
 ### 2. Provide a GitHub token
 
 Create a **fine-grained PAT** at <https://github.com/settings/personal-access-tokens/new>:
@@ -114,18 +120,18 @@ settings, so Claude (and any subagents it spawns) won't stop to ask for confirma
 container/firewall/scoped-token are the boundary, so the prompts add nothing inside. (A
 `claude` shell alias also passes `--dangerously-skip-permissions` as a backstop.)
 
-Plugin commands are **namespaced**: type `/compound` to filter to them
-(`compound-engineering:ce-ideate`, `…:ce-plan`, `…:ce-work`, …). A typical flow:
+The plugin's stages are **skills** named `ce-*`: type `/ce` to filter to them
+(`/ce-ideate`, `/ce-plan`, `/ce-work`, …). A typical flow:
 
-1. `…:ce-ideate` or `…:ce-brainstorm` — explore the idea
-2. `…:ce-plan` — turn it into a plan (and optionally **create GitHub issues**)
-3. `…:ce-work` — implement; it runs the repo's tests (`go test`, `cargo test`, `npm test`)
+1. `/ce-ideate` or `/ce-brainstorm` — explore the idea
+2. `/ce-plan` — turn it into a plan (and optionally **create GitHub issues**)
+3. `/ce-work` — implement; it runs the repo's tests (`go test`, `cargo test`, `npm test`)
    and commits once they pass
 
 The agent can install deps, build, run, and **test** in-sandbox (see
 [toolchains](#language-toolchains)).
 
-> **First session in a fresh container:** if `/compound` shows nothing, `/exit` Claude and
+> **First session in a fresh container:** if `/ce` shows nothing, `/exit` Claude and
 > relaunch it — the very first session can race plugin registration (upstream quirk);
 > `/plugin → Installed` will show `compound-engineering · enabled` either way.
 
@@ -299,7 +305,8 @@ in `docker/init-firewall.sh` and rebuild.
 
 ### Models
 
-Which models the box can use depends on its **credential**, not on Claude Code:
+Which models the box can use depends on its **credential** and on the pinned **Claude Code
+version**:
 
 - **`secrets/oauth_token`** (`claude setup-token`) — the programmatic/Agent-SDK path;
   defaults to **Sonnet** and may **not** include the newest models (e.g. `claude-fable-5`).
@@ -310,6 +317,12 @@ Which models the box can use depends on its **credential**, not on Claude Code:
 So if `CLAUDE_BOX_MODEL=claude-fable-5` errors with *"may not have access"*, your box is on
 the setup-token; either log in interactively in that box, or supply an API key. Leave
 `CLAUDE_BOX_MODEL` unset to always use whatever the active credential grants.
+
+The pin limits the menu too: an alias such as `opus` resolves only to models the installed
+Claude Code version knows. At the current pin (`ARG CLAUDE_CODE_VERSION` in the
+[`Dockerfile`](Dockerfile), 2.1.221) Fable 5.1 and the 5.5 models are unavailable — they
+need Claude Code 2.1.257 (Fable 5.1) through 2.1.293 (Haiku 5.5). See
+[Keeping Claude Code current](#keeping-claude-code-current).
 
 ---
 
@@ -324,6 +337,28 @@ the setup-token; either log in interactively in that box, or supply an API key. 
 | **Credentials** | Claude key + one GitHub PAT scoped to your repos, injected as runtime secrets, never in the image |
 | **Human gates** | you promote issues (`draft → ready`) and you merge PRs; the agent never merges to your default branch |
 
+### Known limits
+
+Open gaps as of 2026-11-06 (fixes are planned in [`docs/plans/`](docs/plans/) and
+[`docs/ideation/`](docs/ideation/)):
+
+- **Egress filters by IP, not by name.** Allowlisted names are resolved once at boot, and
+  the package registries resolve to shared Cloudflare / Fastly addresses that also serve
+  unrelated sites, so traffic to other sites on those CDNs gets through. DNS (port 53) is
+  open to any resolver. Treat the firewall as a guard against accidents, not against
+  deliberate exfiltration.
+- **The root boot stage runs with an agent-writable `PATH`.** `~/go/bin` and `~/.cargo/bin`
+  (on the persistent home volume) come before the system directories, so a binary planted
+  there by one session can be run as root at the next start, before the firewall is up
+  (found by code reading; fix planned).
+- **The outer boundary is Docker Desktop's VM**, shared by every box, which can see
+  `/Users` by default. Keep Docker Desktop current (CVE-2025-9074 is fixed in 4.44.3).
+- **Credentials are readable inside the box.** The agent can read the Claude credential
+  and the GitHub token (`~/.claude-box.env`, `~/.git-credentials`), so the token's
+  repository scope is the blast radius. Don't give it write access to this repo.
+- **The human gates are conventions.** With your own PAT the agent *could* push to the
+  default branch or apply `agent:ready`; only branch protection on GitHub enforces them.
+
 ---
 
 ## Troubleshooting
@@ -332,7 +367,7 @@ the setup-token; either log in interactively in that box, or supply an API key. 
 |---|---|
 | `GitHub not authenticated in the sandbox` | Add `secrets/gh_token` and re-`up`. The token must cover this repo with Issues/Contents/PR write. |
 | Clone is empty / on `master` right after `up` | A brand-new fine-grained token can be briefly un-propagated; the entrypoint retries automatically — wait a few seconds and re-check `status`, or re-`up`. |
-| Plugin commands don't appear (`/compound` finds nothing) | `/exit` Claude and relaunch it — the first session in a fresh container can race plugin registration. `/plugin → Installed` should show `compound-engineering · enabled` regardless. |
+| Plugin skills don't appear (`/ce` finds nothing) | `/exit` Claude and relaunch it — the first session in a fresh container can race plugin registration. `/plugin → Installed` should show `compound-engineering · enabled` regardless. |
 | `attach` says `no sessions` | The last shell was `exit`-ed, ending the tmux session (container/files untouched). Recreate: `docker exec -it -u agent claude-box-<owner>-<repo> tmux new-session -A -s box -c /workspace/<repo>`. Prefer detaching with `Ctrl-b d`. |
 | Claude asks for permission confirmations in the box | Shouldn't happen — `bypassPermissions` is the baked-in default (incl. subagents). If you see prompts, you're on an **old container**: re-`up` it to pick up the current image. Avoid relying on the shift+tab *toggle* — it doesn't propagate to subagents; the default/flag does. |
 | `CLAUDE_BOX_MODEL=claude-fable-5` → *"may not have access"* | Your box credential (the `setup-token`) doesn't grant that model. Log in interactively (`/login`) in the box, or use an API key (`secrets/anthropic_key`); or leave `CLAUDE_BOX_MODEL` unset. See [Models](#models). |
@@ -370,7 +405,7 @@ docker/
   *-test.sh               the gates above
 orchestrator/loop.sh      the autonomous backlog loop (cb-orchestrator)
 agent/
-  CLAUDE.md               agent operating model (modes, labels, human gates)
+  CLAUDE.md               agent operating model (copied into the image; no session loads it yet)
   prompts/                planning.md, execution.md (mode system prompts)
   settings.json           enabledPlugins manifest
 secrets/                  oauth_token / anthropic_key / gh_token (git-ignored)
