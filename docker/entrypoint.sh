@@ -38,6 +38,37 @@ if [[ "${CLAUDE_BOX_STAGE:-}" == "agent" ]]; then
     log "plugin manifest applied to ~/.claude/settings.json"
   fi
 
+  # Plugin install reconciliation. Claude Code's SEED_DIR loader registers the seeded
+  # plugin into ~/.claude but records a HOME installPath it never populates, leaving a
+  # dangling install so the plugin silently fails to load (missing skills/commands). The
+  # seed ships its own manifest already pointing at the valid read-only seed path, so we
+  # merge that into the home config on every start: seeded entries win, any other
+  # user-installed plugins/marketplaces are preserved. Idempotent, and also repairs a
+  # persisted home volume across plugin version bumps.
+  SEED_DIR="${CLAUDE_CODE_PLUGIN_SEED_DIR:-/opt/claude-seed}"
+  if [[ -f "${SEED_DIR}/installed_plugins.json" ]]; then
+    mkdir -p "${HOME}/.claude/plugins"
+    HOME_IP="${HOME}/.claude/plugins/installed_plugins.json"
+    if [[ -s "${HOME_IP}" ]] && command -v jq >/dev/null 2>&1 \
+       && jq -s '{version: 2, plugins: (.[0].plugins + .[1].plugins)}' \
+            "${HOME_IP}" "${SEED_DIR}/installed_plugins.json" >"${HOME_IP}.tmp" 2>/dev/null; then
+      mv "${HOME_IP}.tmp" "${HOME_IP}"
+    else
+      cp "${SEED_DIR}/installed_plugins.json" "${HOME_IP}"
+    fi
+    if [[ -f "${SEED_DIR}/known_marketplaces.json" ]]; then
+      HOME_MP="${HOME}/.claude/plugins/known_marketplaces.json"
+      if [[ -s "${HOME_MP}" ]] && command -v jq >/dev/null 2>&1 \
+         && jq -s '.[0] * .[1]' "${HOME_MP}" "${SEED_DIR}/known_marketplaces.json" \
+              >"${HOME_MP}.tmp" 2>/dev/null; then
+        mv "${HOME_MP}.tmp" "${HOME_MP}"
+      else
+        cp "${SEED_DIR}/known_marketplaces.json" "${HOME_MP}"
+      fi
+    fi
+    log "plugin install reconciled from seed (${SEED_DIR})"
+  fi
+
   ENV_FILE="${HOME}/.claude-box.env"
   : >"${ENV_FILE}"
   # Credential precedence: a subscription OAuth token (claude setup-token) is preferred.
