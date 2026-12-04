@@ -16,6 +16,9 @@ Claude freedom *inside* a hardened boundary (see [known limits](#known-limits)):
 It works one GitHub repo at a time, uses that repo's **Issues** as its planning surface and
 work queue, and saves work only by pushing branches and opening PRs — which **you** merge.
 
+> **Unofficial.** claude-box is an independent project, not affiliated with or endorsed by
+> Anthropic. Claude and Claude Code are trademarks of Anthropic.
+
 ---
 
 ## Contents
@@ -33,6 +36,7 @@ work queue, and saves work only by pushing branches and opening PRs — which **
 - [Troubleshooting](#troubleshooting)
 - [Verifying the build (test gates)](#verifying-the-build-test-gates)
 - [Project layout](#project-layout)
+- [License](#license)
 
 ---
 
@@ -339,7 +343,7 @@ need Claude Code 2.1.257 (Fable 5.1) through 2.1.293 (Haiku 5.5). See
 
 ### Known limits
 
-Open gaps as of 2026-11-06 (fixes are planned in [`docs/plans/`](docs/plans/) and
+Open gaps as of 2026-12-04 (fixes are planned in [`docs/plans/`](docs/plans/) and
 [`docs/ideation/`](docs/ideation/)):
 
 - **Egress filters by IP, not by name.** Allowlisted names are resolved once at boot, and
@@ -347,10 +351,6 @@ Open gaps as of 2026-11-06 (fixes are planned in [`docs/plans/`](docs/plans/) an
   unrelated sites, so traffic to other sites on those CDNs gets through. DNS (port 53) is
   open to any resolver. Treat the firewall as a guard against accidents, not against
   deliberate exfiltration.
-- **The root boot stage runs with an agent-writable `PATH`.** `~/go/bin` and `~/.cargo/bin`
-  (on the persistent home volume) come before the system directories, so a binary planted
-  there by one session can be run as root at the next start, before the firewall is up
-  (found by code reading; fix planned).
 - **The outer boundary is Docker Desktop's VM**, shared by every box, which can see
   `/Users` by default. Keep Docker Desktop current (CVE-2025-9074 is fixed in 4.44.3).
 - **Credentials are readable inside the box.** The agent can read the Claude credential
@@ -415,3 +415,13 @@ docs/                     ideation, requirements, and the implementation plan
 See the [implementation plan](docs/plans/2026-06-08-001-feat-sandboxed-autonomous-claude-docker-plan.md)
 and [requirements](docs/brainstorms/2026-06-08-sandboxed-claude-docker-requirements.md) for
 the design rationale and decisions.
+
+---
+
+## License
+
+[MIT](LICENSE) for this project's own work. The `Dockerfile` and `docker/init-firewall.sh`
+started as forks of the reference devcontainer in
+[anthropics/claude-code](https://github.com/anthropics/claude-code/tree/main/.devcontainer),
+which is © Anthropic PBC, all rights reserved, and subject to Anthropic's Commercial Terms of
+Service; the parts taken from it stay under those terms.
