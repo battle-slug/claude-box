@@ -1,6 +1,8 @@
 {
   "permissions": { "defaultMode": "bypassPermissions" },
   "disableClaudeAiConnectors": true,
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false,
   "extraKnownMarketplaces": {
     "compound-engineering-plugin": {
       "source": { "source": "github", "repo": "EveryInc/compound-engineering-plugin" }
