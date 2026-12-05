@@ -21,8 +21,8 @@ CPUS="${CLAUDE_BOX_CPUS:-3}"
 PIDS="${CLAUDE_BOX_PIDS:-512}"
 
 # Optional default Claude model inside the box. Left UNSET by default so Claude uses the
-# model its credential actually grants (e.g. the setup-token defaults to Sonnet; the newest
-# models like claude-fable-5 are only available under an interactive Max login or an API
+# model its credential actually grants (e.g. the setup-token defaults to Sonnet; models
+# such as claude-fable-5-2 are only available under an interactive Max login or an API
 # key). Set CLAUDE_BOX_MODEL only if your box credential has that model.
 MODEL="${CLAUDE_BOX_MODEL:-}"
 
@@ -46,14 +46,15 @@ Usage:
                                               Planning mode: decompose <goal> into
                                               agent:draft issues (--dry-run: propose only)
   claude-box promote <repo|name> <issue#>     Promote an issue agent:draft -> agent:ready
-  claude-box run <repo|name> [--max-issues N] [--test-cmd CMD] [--dry-run] [--force-lease]
+  claude-box run <repo|name> [--max-issues N] [--max-turns N] [--test-cmd CMD] [--dry-run] [--force-lease]
                                               Autonomous loop: work the agent:ready queue
                                               (branch -> implement -> PR -> integrate -> close)
   claude-box status [<repo|name>]             Show sandboxes (and cloned repo)
   claude-box down <repo|name> [--purge]       Stop & remove (--purge drops the home volume)
   claude-box help
 
-  <repo> is owner/name or a git URL.
+  <repo> is owner/name or an https://github.com/owner/name URL (the box reaches GitHub
+  over HTTPS only, so SSH URLs and other git hosts can't be cloned).
   Secrets (in ${SECRETS_DIR}):
     oauth_token | anthropic_key   Claude auth (one required)
     gh_token                      GitHub PAT (needed only for private repos / push)
@@ -106,6 +107,11 @@ cmd_up() {
     esac
   done
   [[ -n "$repo" ]] || { usage; die "up: missing <repo>"; }
+  # The box's firewall allows HTTPS only, so these could never clone.
+  case "$repo" in
+    git@*|ssh://*|git://*|http://*)
+      die "up: ${repo}: the box reaches GitHub over HTTPS only; use owner/name or an https:// URL" ;;
+  esac
 
   if [[ ! -r "${SECRETS_DIR}/oauth_token" && ! -r "${SECRETS_DIR}/anthropic_key" ]]; then
     die "no Claude credential in ${SECRETS_DIR} (oauth_token or anthropic_key) — see secrets/README.md"
@@ -127,6 +133,9 @@ cmd_up() {
     --cap-add=NET_ADMIN --cap-add=NET_RAW
     --cap-add=SETUID --cap-add=SETGID --cap-add=DAC_OVERRIDE
     --security-opt=no-new-privileges
+    # Docker Desktop's daemon defaults to an unconfined seccomp profile; ask for Docker's
+    # default one explicitly.
+    --security-opt=seccomp=builtin
     --read-only
     --tmpfs "/tmp:rw,nosuid,size=512m"
     --tmpfs "/run:rw,nosuid,size=64m"
@@ -251,7 +260,7 @@ cmd_run() {
       *)            target="$1"; shift ;;
     esac
   done
-  [[ -n "$target" ]] || { usage; die "run: claude-box run <repo|name> [--max-issues N] [--test-cmd CMD] [--dry-run] [--force-lease]"; }
+  [[ -n "$target" ]] || { usage; die "run: claude-box run <repo|name> [--max-issues N] [--max-turns N] [--test-cmd CMD] [--dry-run] [--force-lease]"; }
   local container; container="$(_resolve_container "$target")"
   container_running "$container" || die "sandbox '${container}' is not running — 'claude-box up' first"
   local workdir; workdir="$(docker exec -u agent "$container" sh -c 'ls -d /workspace/*/ 2>/dev/null | head -1' | tr -d '\r\n')"
