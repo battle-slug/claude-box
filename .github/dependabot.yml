@@ -1,0 +1,24 @@
+# Monthly update pull requests for the Dockerfile's base image and the actions pinned in
+# .github/workflows/. Not covered, so bumped by hand: the ARG versions in the Dockerfile
+# (Claude Code, Go) and the hadolint image digest in ci.yml.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: monthly
+    # Digest refreshes and minor updates only: a new Node major (and the Debian release
+    # under it) is a deliberate bump that needs the gates re-run.
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+    # Conventional Commit prefixes, matching the rest of the history.
+    commit-message:
+      prefix: "chore(image)"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "chore(ci)"
