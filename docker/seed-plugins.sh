@@ -13,6 +13,9 @@ set -euo pipefail
 export PATH="/usr/local/share/npm-global/bin:${PATH}"
 export CLAUDE_CONFIG_DIR=/tmp/claude-build-config
 export CLAUDE_CODE_PLUGIN_CACHE_DIR=/opt/claude-seed
+# Adding the marketplace is a full git clone (about 50 MB). Claude Code gives up after 120 s
+# by default, which a slow connection can exceed; allow 10 minutes.
+export CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=600000
 mkdir -p /opt/claude-seed
 
 claude plugin marketplace add EveryInc/compound-engineering-plugin
