@@ -52,7 +52,7 @@ docker exec -u agent "$CONTAINER" sh -c 'touch /workspace/Hello-World/.cbtest &&
 pass "/workspace is writable"
 
 echo "==> [6/6] claude headless check (from inside the repo)"
-if [[ -r secrets/oauth_token || -r secrets/anthropic_key ]]; then
+if [[ -s secrets/oauth_token || -s secrets/anthropic_key ]]; then
   out="$(docker exec -u agent "$CONTAINER" zsh -lc 'cd /workspace/Hello-World && claude -p "reply with the single word: pong" --output-format text' 2>&1 || true)"
   echo "$out" | grep -qi pong || fail "claude -p did not return pong: ${out}"
   pass "claude -p works in repo (subscription auth through allowlist)"

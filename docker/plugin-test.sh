@@ -17,7 +17,7 @@ fail() { printf '   \033[1;31mFAIL\033[0m %s\n' "$*"; cleanup; exit 1; }
 cleanup() { "$BOX" down "$NAME" --purge >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-if [[ ! -r secrets/oauth_token && ! -r secrets/anthropic_key ]]; then
+if [[ ! -s secrets/oauth_token && ! -s secrets/anthropic_key ]]; then
   echo "SKIP: no Claude credential in secrets/ (needed to start a session)"; exit 0
 fi
 
