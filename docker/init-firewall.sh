@@ -2,19 +2,27 @@
 #
 # init-firewall.sh — default-deny egress allowlist for the claude-box sandbox.
 #
-# Runs as ROOT and requires CAP_NET_ADMIN + CAP_NET_RAW. The container is started with
-# --cap-drop=ALL --cap-add=NET_ADMIN --cap-add=NET_RAW, so even root holds only those two
-# capabilities. After this script installs the rules, the entrypoint drops to the
-# unprivileged 'agent' user (no NET_ADMIN), which cannot modify the rules — but the rules
-# live in the kernel network namespace and keep filtering for every process.
+# Runs as ROOT and requires CAP_NET_ADMIN + CAP_NET_RAW. The launcher starts the container
+# with --cap-drop=ALL plus NET_ADMIN, NET_RAW, SETUID, SETGID and DAC_OVERRIDE, so even root
+# holds only those five. After this script installs the rules, the entrypoint drops to the
+# unprivileged 'agent' user (no capabilities), which cannot modify the rules — but the
+# rules live in the kernel network namespace and keep filtering for every process.
 #
-# FAIL-CLOSED: the script verifies, after setup, that a non-allowlisted host is blocked and
-# an allowlisted host is reachable. If either assertion fails it exits non-zero, so the
-# container never runs in an unprotected state.
+# What may leave the box: HTTPS (tcp/443) to the allow set — GitHub's web/api/git ranges
+# plus the A records of ALLOWED_DOMAINS — and DNS, which is still open to any resolver (a
+# documented limit). Everything else is rejected: other ports on allowlisted addresses,
+# the Docker host's network and other boxes. Nothing can connect in.
+#
+# FAIL-CLOSED: the script verifies, after setup, that a non-allowlisted host is blocked,
+# that an allowlisted host is blocked on a port other than 443, and that it is reachable
+# on 443. If any assertion fails it exits non-zero, so the container never runs in an
+# unprotected state.
 #
 # Forked & extended from anthropics/claude-code/.devcontainer/init-firewall.sh.
-# Plan: docs/plans/2026-06-08-001-...-plan.md (Component 2). MUST use bridge networking,
-# never --network=host (host-net iptables rules apply VM-wide on Docker Desktop).
+# Plan: docs/plans/2026-06-08-001-...-plan.md (Component 2); narrowed per the "Narrow the
+# egress allowlist" item of docs/plans/2026-10-05-001-feat-seal-the-image-plan.md. MUST use
+# bridge networking, never --network=host (host-net iptables rules apply VM-wide on
+# Docker Desktop).
 set -euo pipefail
 
 IPSET_NAME="allowed-domains"
@@ -24,6 +32,8 @@ IPSET_NAME="allowed-domains"
 # plus Anthropic API and the package registries.
 ALLOWED_DOMAINS=(
   "api.anthropic.com"
+  # /login's code exchange and token refresh (Claude Code's OAuth token URL)
+  "platform.claude.com"
   "registry.npmjs.org"
   "pypi.org"
   "files.pythonhosted.org"
@@ -68,12 +78,17 @@ ipset create "${IPSET_NAME}" hash:net family inet
 
 log "fetching GitHub IP ranges from api.github.com/meta"
 gh_meta="$(curl -fsSL --max-time 20 https://api.github.com/meta)" \
-  || die "failed to fetch GitHub meta"
+  || die "failed to fetch GitHub meta (on a 403 or 429, this address has used up" \
+         "GitHub's 60 unauthenticated API calls an hour; try again later)"
 echo "${gh_meta}" | jq -e '.web and .api and .git' >/dev/null \
   || die "GitHub meta missing expected sections (.web/.api/.git)"
 
+# web/api/git cover github.com, api.github.com and git over HTTPS. .actions is left out on
+# purpose: about 5,600 mostly-Azure CIDRs shared with unrelated tenants. They also cover the
+# storage that serves Actions logs and artifacts (productionresultssa*.blob.core.windows.net),
+# so `gh run view --log`/`--log-failed` and `gh run download` don't work inside the box.
 mapfile -t gh_cidrs < <(
-  echo "${gh_meta}" | jq -r '(.web + .api + .git + .actions)[]' \
+  echo "${gh_meta}" | jq -r '(.web + .api + .git)[]' \
     | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]+$' || true
 )
 log "adding ${#gh_cidrs[@]} GitHub IPv4 CIDRs"
@@ -96,14 +111,10 @@ for domain in "${ALLOWED_DOMAINS[@]}"; do
   done
 done
 
-# --- 3. Determine the host/Docker network so the host can reach the container -------
-host_gw="$(ip route 2>/dev/null | awk '/^default/ {print $3; exit}')"
-if [[ -n "${host_gw}" ]]; then
-  host_net="$(echo "${host_gw}" | sed -E 's/\.[0-9]+$/.0\/24/')"
-  log "host network: ${host_net}"
-fi
-
-# --- 4. Install the lock-down rules, then flip default policy to DROP ----------------
+# --- 3. Install the lock-down rules, then flip default policy to DROP ----------------
+# No rule for the Docker host's network: `docker exec` does not use the network, so
+# nothing needs one, and leaving it out stops a box reaching other boxes and the gateway
+# on anything but DNS.
 log "installing allow rules"
 # loopback
 iptables -A INPUT  -i lo -j ACCEPT
@@ -116,13 +127,10 @@ iptables -A OUTPUT -d 127.0.0.11 -j ACCEPT
 iptables -A INPUT  -s 127.0.0.11 -j ACCEPT
 iptables -A OUTPUT -p udp --dport 53 -j ACCEPT
 iptables -A OUTPUT -p tcp --dport 53 -j ACCEPT
-# host network (e.g. so `docker exec`/host tooling can reach us)
-if [[ -n "${host_gw:-}" ]]; then
-  iptables -A INPUT  -s "${host_net}" -j ACCEPT
-  iptables -A OUTPUT -d "${host_net}" -j ACCEPT
-fi
-# the allowlist itself
-iptables -A OUTPUT -m set --match-set "${IPSET_NAME}" dst -j ACCEPT
+# the allowlist itself, HTTPS only: every allowlisted service is reached over TLS on 443.
+# Other ports and protocols to the same addresses (http/80, ssh/22, QUIC, ICMP) are
+# rejected, so a CDN address shared with unrelated sites opens nothing beyond 443.
+iptables -A OUTPUT -p tcp --dport 443 -m set --match-set "${IPSET_NAME}" dst -j ACCEPT
 
 log "setting default DROP policy"
 iptables -P INPUT  DROP
@@ -131,7 +139,7 @@ iptables -P OUTPUT DROP
 # Explicit REJECT last so denied egress fails fast instead of hanging (needs NET_RAW).
 iptables -A OUTPUT -j REJECT --reject-with icmp-admin-prohibited
 
-# --- 5. Block all IPv6 egress (we only allowlist IPv4; deny v6 entirely) ------------
+# --- 4. Block all IPv6 egress (we only allowlist IPv4; deny v6 entirely) ------------
 if command -v ip6tables >/dev/null 2>&1; then
   log "blocking IPv6 egress"
   ip6tables -F 2>/dev/null || true
@@ -145,12 +153,29 @@ if command -v ip6tables >/dev/null 2>&1; then
   ip6tables -A OUTPUT -j REJECT 2>/dev/null || true
 fi
 
-# --- 6. Fail-closed verification ----------------------------------------------------
-log "verifying firewall (expect example.com BLOCKED, api.github.com ALLOWED)"
-if curl -fsS --max-time 8 https://example.com >/dev/null 2>&1; then
-  die "VERIFY FAILED: example.com is reachable but should be blocked"
-fi
-if ! curl -fsS --max-time 8 https://api.github.com/zen >/dev/null 2>&1; then
+# --- 5. Fail-closed verification ----------------------------------------------------
+log "verifying firewall (expect example.com + api.github.com:80 BLOCKED, :443 ALLOWED)"
+# expect_blocked URL: passes only when the connection is refused (curl exit 7, the REJECT
+# rule) or times out (28). Any HTTP answer, whatever its status, means the request got
+# through; any other failure (DNS, TLS) proves nothing. Both stop the box.
+expect_blocked() {
+  local rc=0
+  for _ in 1 2 3; do
+    rc=0
+    curl -q -sS -o /dev/null --max-time 8 "$1" >/dev/null 2>&1 || rc=$?
+    case "${rc}" in
+      7|28) return 0 ;;
+      0)    die "VERIFY FAILED: $1 answered but should be blocked" ;;
+    esac
+    sleep 2
+  done
+  die "VERIFY FAILED: could not confirm $1 is blocked (curl exit ${rc})"
+}
+expect_blocked https://example.com
+expect_blocked http://api.github.com
+# /rate_limit costs no GitHub API quota (unauthenticated callers get 60 calls an hour per
+# IP, and /meta above already spends one), so a used-up quota can't fail this check.
+if ! curl -fsS --max-time 8 https://api.github.com/rate_limit >/dev/null 2>&1; then
   die "VERIFY FAILED: api.github.com is unreachable but should be allowed"
 fi
 log "firewall active and verified"
