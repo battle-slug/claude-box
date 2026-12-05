@@ -13,6 +13,16 @@ origin: docs/brainstorms/2026-10-05-seal-the-image-requirements.md
 > now runs on a fixed system `PATH` under `#!/bin/bash`, the agent-writable `~/go/bin` and
 > `~/.cargo/bin` sit last in the image `PATH`, and `sudo` and its grant are gone. Line
 > references below predate that change.
+>
+> **Update 2026-12-05:** the "Narrow the egress allowlist" item under Future Considerations
+> shipped: `.actions` is out of the GitHub set and the allow rule is `-p tcp --dport 443`.
+> D3's deletion of the host-/24 rules shipped with it. The rest of D3 (the user-defined
+> network, `# ExtServers:` parsing, replacing the any-destination port-53 rules) is still
+> open, so DNS stays a documented limit. Line references to `docker/init-firewall.sh`
+> predate this change. The Claude Code pin moved from 2.1.221 to 2.1.332; findings below
+> that were checked on 2.1.221 have not been re-checked on the new pin. For the claude.ai
+> plugin/skill sync tripwire, `agent/settings.json` now sets `syncClaudeAiPlugins` and
+> `syncClaudeAiSkills` to false; the managed-file half lands with Phase 2.
 
 ## Enhancement Summary
 
@@ -1810,7 +1820,7 @@ fi
 - Loop governor/ledger (ideation idea 4): per-call model pinning and budgets already have their hook point (`CLAUDE_BOX_MODEL`, `--max-budget-usd`, `result.json`).
 - Crash recovery for `agent:claimed` issues (D19); `--reclaim` flag on `run`.
 - Tokenless execution / bot identity to take `GH_TOKEN` out of the agent's reach (origin: out of scope).
-- Narrow the egress allowlist: drop `.actions` from the GitHub-meta set (`docker/init-firewall.sh:76`) and restrict the allowlist rule (`:125`, no protocol/port match today) to `-p tcp --dport 443` — check `gh run download`/artifact hosts first; an egress proxy stays the only closure for DNS tunnelling (origin: out of scope).
+- Narrow the egress allowlist: drop `.actions` from the GitHub-meta set (`docker/init-firewall.sh:76`) and restrict the allowlist rule (`:125`, no protocol/port match today) to `-p tcp --dport 443` — check `gh run download`/artifact hosts first; an egress proxy stays the only closure for DNS tunnelling (origin: out of scope). **Shipped 2026-12-05**, together with D3's host-/24 deletion; DNS is still open (D3).
 - `managed-settings.d/` fragments if the policy ever needs per-repo variation (the directory is supported at the pin).
 - Lock transcript retention: `cleanupPeriodDays` can be set from any settings file, a trusted repository's included, and deletes transcripts — the audit trail. Pinning it in the managed file would take it out of a session's and a repository's reach; this plan only stops carrying it across boots (Phase 3) and flags it in the R12 scan. Owner decision (it fixes the retention period).
 - Expected-fail register for the full probe suite (ideation idea 3).

@@ -24,7 +24,8 @@ chmod 600 secrets/anthropic_key
 
 **Interactive alternative: `/login` inside the box.** Create an *empty* `oauth_token`
 (`: > secrets/oauth_token`) and run `/login` once in each box; the login persists in that
-box's `~/.claude` volume. Keep the file empty — an injected token overrides `/login`.
+box's home volume (`/home/agent`) until `down --purge`. Keep the file empty — an injected
+token overrides `/login`.
 
 If both files exist, the OAuth token wins (the entrypoint omits the API key so billing
 stays on the subscription). Note: from 2026-06-15, `claude -p` on a subscription draws

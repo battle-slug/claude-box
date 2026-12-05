@@ -21,7 +21,7 @@ Research artefacts for [`../2026-10-05-001-feat-seal-the-image-plan.md`](../2026
 | `plugins/seed-version-assert.sh` | Logs the seeded plugin version and fails if it ships hooks | Phase 1 build assertion | — |
 | `plugins/rewrite.sh` | Agent-stage rewrite of the plugin record files from the seed | Phase 3 → `docker/agent-stage.sh` | — |
 | `network/extservers-parse.sh` + `*.conf` | Parser for Docker's `# ExtServers:` line, with Engine 27 / 28 / default-bridge fixtures | Phase 1 → `docker/init-firewall.sh`, `docker/firewall-parse-test.sh` | — |
-| `network/engine-27-notes.md` | Notes on where libnetwork dials upstream resolvers from, per engine version | Reference | — |
+| `network/engine-27-notes.md` | Links to the moby source that writes the `# ExtServers:` line, per engine version | Reference | — |
 | `settings/agent-stage-settings.sh`, `carry.jq`, `policydiff.jq` | Remove/migrate sets and the settings rewrite (preference carry-forward, policy diff) | Phase 3 → `docker/agent-stage.sh`, `docker/settings-rewrite-test.sh` | Written before the operand-order and one-directional-diff corrections in the plan — follow the plan, not these files, where they differ |
 | `managed/managed-settings.draft.json` | Managed policy validated on the 2.1.221 binary | Phase 2 → `agent/managed-settings.json` | Superseded by the JSON in the plan (absolute anchors, extra rules, hook entry) |
 | `managed/keys-check.jq`, `denials.jq` | Exact-key-set assertion for the managed file; denied-command extraction from a stream | Phase 1 build assertion; Phase 5 | — |
