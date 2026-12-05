@@ -7,9 +7,14 @@
 # Forked from anthropics/claude-code/.devcontainer. arm64-native on Apple Silicon.
 # Plan: docs/plans/2026-06-08-001-feat-sandboxed-autonomous-claude-docker-plan.md (Component 1)
 
-FROM node:20-bookworm
+# Node 24 LTS (maintenance phase, end of life 2028-04-30) on Debian bookworm, pinned by the
+# multi-arch index digest so every build, amd64 or arm64, starts from the same base. To
+# bump, take the top-level Digest from: docker buildx imagetools inspect node:24-bookworm
+FROM node:24-bookworm@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc
 
-ARG CLAUDE_CODE_VERSION=2.1.221
+ARG CLAUDE_CODE_VERSION=2.1.332
+# DL3064 ignored: USERNAME is the box's login name, not a credential.
+# hadolint ignore=DL3064
 ARG USERNAME=agent
 ARG TZ=UTC
 ENV TZ=$TZ
@@ -18,8 +23,9 @@ ENV TZ=$TZ
 # Two-stage apt: first the GitHub CLI apt source (gh isn't in Debian's repos),
 # then the firewall toolchain (iptables/ipset/iproute2/dnsutils), privilege drop
 # (gosu), interactive attach (tmux), and the rest.
-# DL3008 ignored: pinning every apt version on a dev base image is brittle; we pin the
-# things that matter for reproducibility (Claude Code, base image digest) elsewhere.
+# DL3008 ignored: pinning every apt version on a dev base image is brittle. What matters
+# for reproducibility is pinned in this file instead: the base image by digest (FROM),
+# Claude Code by version (CLAUDE_CODE_VERSION), Go by version and sha256 (GO_*).
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg2 \
@@ -41,20 +47,31 @@ RUN update-alternatives --set iptables  /usr/sbin/iptables-legacy \
  && update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
 
 # --- language toolchains: Go + Rust ------------------------------------------------
-# Baked in at build time (the sandboxed agent can't self-install: non-root, read-only
-# rootfs, locked-down egress). Dependency fetches at runtime go through the firewall
-# allowlist (proxy.golang.org/sum.golang.org, static/index.crates.io).
+# Baked in at build time: at runtime the agent has no system package manager (non-root,
+# read-only rootfs). Dependency fetches at runtime go through the firewall allowlist
+# (proxy.golang.org/sum.golang.org, static/index.crates.io).
 # Build-time C toolchain for cgo / native crates.
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/*
 
-ARG GO_VERSION=1.23.4
+# Go: the tarball is checked against the sha256 that https://go.dev/dl/?mode=json lists
+# for it before it is unpacked, and a mismatch fails the build. Bump the three together.
+ARG GO_VERSION=1.27.4
+ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
 RUN arch="$(dpkg --print-architecture)" \
+ && case "${arch}" in \
+      amd64) go_sha256="${GO_SHA256_AMD64}" ;; \
+      arm64) go_sha256="${GO_SHA256_ARM64}" ;; \
+      *)     echo "no Go sha256 pinned for ${arch}" >&2; exit 1 ;; \
+    esac \
  && curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" -o /tmp/go.tgz \
+ && printf '%s  /tmp/go.tgz\n' "${go_sha256}" >/tmp/go.tgz.sha256 \
+ && sha256sum -c /tmp/go.tgz.sha256 \
  && tar -C /usr/local -xzf /tmp/go.tgz \
- && rm /tmp/go.tgz \
+ && rm /tmp/go.tgz /tmp/go.tgz.sha256 \
  && /usr/local/go/bin/go version
 
 # Rust via rustup into a shared system location (binaries read-only at runtime; the
@@ -81,7 +98,8 @@ RUN chmod 0755 /usr/local/bin/init-firewall.sh /usr/local/bin/entrypoint.sh
 # re-run the gates after, since a new release could change plugin/`-p`/OAuth behavior.
 ENV NPM_CONFIG_PREFIX=/usr/local/share/npm-global
 ENV PATH=/usr/local/share/npm-global/bin:$PATH
-RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && npm cache clean --force
 
 # --- plugin parity: build-time seed into /opt/claude-seed (Phase 3) -----------------
 # Seeds the compound-engineering plugin; consumed read-only at runtime via
@@ -117,10 +135,11 @@ ENV CLAUDE_CONFIG_DIR=/home/${USERNAME}/.claude \
 # this PATH entirely.
 ENV PATH=/usr/local/go/bin:/usr/local/cargo/bin:$PATH:/home/${USERNAME}/go/bin:/home/${USERNAME}/.cargo/bin
 
-# Entrypoint runs as root (the container is granted only NET_ADMIN+NET_RAW on top of
-# --cap-drop=ALL), applies the firewall, then drops to ${USERNAME} via gosu. Root as the
-# final USER is intentional and required — the firewall needs NET_ADMIN before the drop.
-# hadolint ignore=DL3002
+# Entrypoint runs as root (the launcher grants only NET_ADMIN, NET_RAW, SETUID, SETGID and
+# DAC_OVERRIDE on top of --cap-drop=ALL), applies the firewall, then drops to ${USERNAME}
+# via gosu. Root as the final USER is intentional and required — the firewall needs
+# NET_ADMIN before the drop.
+# hadolint ignore=DL3002,DL3066
 USER root
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["keepalive"]
