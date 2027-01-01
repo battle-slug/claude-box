@@ -10,7 +10,7 @@
 # Node 24 LTS (maintenance phase, end of life 2028-04-30) on Debian bookworm, pinned by the
 # multi-arch index digest so every build, amd64 or arm64, starts from the same base. To
 # bump, take the top-level Digest from: docker buildx imagetools inspect node:24-bookworm
-FROM node:24-bookworm@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc
+FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f
 
 ARG CLAUDE_CODE_VERSION=2.1.332
 # DL3064 ignored: USERNAME is the box's login name, not a credential.
